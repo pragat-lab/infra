@@ -1,0 +1,36 @@
+# Terraform
+# Plugins Terraform downloads on `terraform init`; rebuilt anytime.
+.terraform/
+# State can hold secrets in plain text, and lives outside git.
+*.tfstate
+*.tfstate.*
+# Variable files are where tokens would go.
+*.tfvars
+*.tfvars.json
+# Written when Terraform crashes; can contain sensitive data.
+crash.log
+crash.*.log
+# Saved plans contain the values Terraform will apply.
+*.tfplan
+# Keep .terraform.lock.hcl: it pins exact provider versions (like go.sum).
+
+# Kubernetes
+# Admin access to the cluster.
+kubeconfig
+*.kubeconfig
+
+# Secrets and keys
+# Not used in this repo; listed so one is never committed by mistake.
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+
+# Ansible
+# Lists of failed hosts Ansible leaves after a run.
+*.retry
+
+# Mac
+.DS_Store
