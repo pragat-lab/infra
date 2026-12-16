@@ -1,0 +1,9 @@
+#cloud-config
+users:
+  - name: ubuntu
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHf2Ib9qQZevc0CWwfQsX/TE7fa77N/av3lBKT18sDre pragat-lab
+packages:
+  - python3
