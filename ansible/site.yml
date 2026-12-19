@@ -1,0 +1,6 @@
+---
+- name: Install k3s server
+  hosts: server
+  become: true
+  roles:
+    - k3s_server

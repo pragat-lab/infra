@@ -1,0 +1,6 @@
+---
+- name: Download the k3s install script
+  ansible.builtin.get_url:
+    url: "https://raw.githubusercontent.com/k3s-io/k3s/{{ k3s_version }}/install.sh"
+    dest: /usr/local/bin/k3s-install.sh
+    mode: "0755"
