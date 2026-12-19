@@ -1,0 +1,61 @@
+# Linux internals
+
+## File permissions
+
+```
+-rwxr-xr-x
+│└┬┘└┬┘└┬┘
+│ │  │  └── others: r-x
+│ │  └───── group:  r-x
+│ └──────── owner:  rwx
+└────────── type: - file, d folder, s socket, l link
+```
+
+- `r` read (open and look), `w` write (change), `x` execute (the kernel may run it as a program).
+- Numbers: r=4, w=2, x=1. `chmod 755` = `rwxr-xr-x`, `chmod 644` = `rw-r--r--`.
+- `chmod +x file` only flips a flag in the file's metadata; the content doesn't change.
+
+## What happens when a program starts (`execve`)
+
+Every program start goes through one kernel call: `execve(path, args, env)`. For `./multipass.py`, the kernel:
+
+1. **Checks the `x` bit.** Missing → `Permission denied`.
+2. **Reads the first bytes** to see what kind of program it is:
+   - `\x7fELF` (Linux) or Mach-O (macOS) → a compiled binary: load it, run it
+   - `#!` → a script with a **shebang** → step 3
+   - anything else → `Exec format error`
+3. **Shebang** `#!/usr/bin/env python3` → the kernel runs `/usr/bin/env python3 ./multipass.py`.
+
+## `python3 file.py` vs `./file.py`
+
+- **`python3 file.py`:** the program is `python3` (which has `x`); it only *reads* the file, so the file needs just `r`. **I** chose the interpreter.
+- **`./file.py`:** the file itself is the program, so it needs `x` + a shebang. **The file** chooses the interpreter.
+- Both end up as `python3 file.py`.
+
+## Small details
+
+- **`/usr/bin/env python3`, not `/usr/bin/python3`:** `env` searches `PATH`, so it finds Homebrew's python on my Mac and `/usr/bin/python3` on Ubuntu. Portable.
+- **Why `./`:** a bare name only searches `PATH`, and the current folder isn't in `PATH`, on purpose. Otherwise a malicious `ls` in a downloaded folder would run instead of the real one.
+- **macOS vs Linux:** the same Unix design; only the binary format differs (Mach-O vs ELF).
+
+## Why Ansible needs the `x` on an inventory script
+
+Ansible doesn't pick a language from the file extension, because inventory scripts can be Python, Bash, Go or anything else. Its rule:
+
+- **executable** → run it with `--list` and read the JSON it prints
+- **not executable** → parse it as an INI/YAML text inventory
+
+The shebang decides the language; Ansible only wants JSON back.
+
+> **One-liner:** The `x` bit lets the kernel run a file; for a script, the kernel reads the `#!` line and starts that interpreter with the file. Ansible uses "is it executable?" to decide "run it" vs "read it".
+
+## Commands
+
+```
+ls -l file                 # permissions
+chmod +x file              # add execute
+head -c 2 file | xxd       # 2321 = "#!" → a script with a shebang
+file /bin/ls               # binary type (Mach-O / ELF)
+file script.py             # "Python script text executable"
+which env python3          # what the shebang will find
+```
