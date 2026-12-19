@@ -49,6 +49,35 @@ The shebang decides the language; Ansible only wants JSON back.
 
 > **One-liner:** The `x` bit lets the kernel run a file; for a script, the kernel reads the `#!` line and starts that interpreter with the file. Ansible uses "is it executable?" to decide "run it" vs "read it".
 
+## Where files go (Filesystem Hierarchy Standard)
+
+| Folder | For |
+|---|---|
+| `/usr/bin` | programs from the OS package manager (`apt` owns it; don't put my files here) |
+| `/usr/local/bin` | programs the admin installs by hand (k3s, its installer) |
+| `/opt` | big self-contained app bundles |
+| `/etc` | config files (`/etc/rancher/k3s/config.yaml`) |
+| `/tmp` | temporary, **wiped on reboot** |
+
+- **`0755` vs `0777`:** a script root will run must be writable only by root; `0777` lets any user slip commands in.
+- **In YAML, quote modes** (`"0755"`), or `0755` may be read as a number and changed.
+
+## Root and sudo
+
+- **root** = the admin user, allowed everything. Normal users can't write to system folders or manage services.
+- **`sudo`** = run one command as root. Ansible's `become: true` does exactly this.
+- **Passwordless sudo** (from cloud-init) is what lets automation use it.
+
+## "No such file or directory" for the current folder
+
+If a terminal is sitting in a folder that was deleted or replaced, programs that ask "where am I?" (`getcwd`) fail, even though the prompt still shows the folder name. Fix: `cd` into the folder again.
+
+## Environment variables
+
+- They live only in **one shell process** and its children. A new terminal starts without them, so rerun `source load-env.sh`.
+- `source` runs a script **in the current shell** (so its variables stay); running it as `./load-env.sh` would set them in a child shell that exits immediately.
+- `set -a` = export every variable defined after it, so programs started from the shell (Ansible, Terraform) can see them.
+
 ## Exit codes
 
 - Every program ends with a number: **0 = success**, anything else = failure. `echo $?` shows the last one.

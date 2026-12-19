@@ -185,6 +185,82 @@ inventory/
 
 > **One-liner:** Three pongs means inventory, SSH, key and Python all work; Ansible ran them in parallel, and I pinned the Python interpreter in `group_vars` instead of letting it guess.
 
+## First role: `k3s_server`
+
+### Layout
+
+```
+ansible/
+  ansible.cfg
+  site.yml                  ← the playbook: next to ansible.cfg, NOT inside roles/
+  roles/
+    k3s_server/
+      defaults/main.yml     ← values the steps use (k3s_version)
+      tasks/main.yml        ← the steps, top to bottom
+      templates/            ← (next) config files with blanks, Jinja2 .j2
+    k3s_agent/              ← (later) workers
+```
+
+- `roles/` must hold **only role folders**. Ansible looks for `roles/` next to the playbook; `site.yml` inside `roles/` → "role not found".
+- **`tasks/`** = the steps (module calls). The only folder a role really needs.
+- **`defaults/`** = the role's knobs with safe default values. **Weakest** variable level: `group_vars` overrides them without editing the role, which is how one role serves many clusters.
+- Variable names start with the role's topic (`k3s_...`), so they never clash with another role's.
+- `{{ var }}` = "put the value here" (Jinja2).
+
+### The play (`site.yml`)
+
+```yaml
+- name: Install k3s server
+  hosts: server        # inventory group
+  become: true         # root for every task (via sudo)
+  roles:
+    - k3s_server       # runs roles/k3s_server/tasks/main.yml in order
+```
+
+- A play lists **roles**, not tasks. The order of steps lives inside the role.
+- **`become`** = run as another user, root by default, through `sudo`. It works without a password because cloud-init gave `ubuntu` passwordless sudo. Set once on the play, because every k3s step is system work. (Least privilege: if a play mixed root and non-root work, set it per task.)
+
+### Pinning the k3s version
+
+- `k3s_version: v1.37.4+k3s1`. `v1.37.4` = the Kubernetes version inside; `+k3s1` = k3s's 1st packaging of it.
+- Found with `curl -s https://update.k3s.io/v1-release/channels/stable -o /dev/null -w '%{redirect_url}\n'`. This is k3s's channel server, which redirects to the release. Channels: `stable` (pick this), `latest`, `v1.xx`.
+- **Why pin:** unpinned, the installer asks the channel and installs "whatever is newest today", so two runs a month apart give different clusters. Pinned = repeatable, and an upgrade becomes a reviewed one-line change.
+- **Updating it:** Dependabot can't (it only knows package formats: Actions, Terraform providers, Docker, pip...). **Renovate** can, with a comment above the line: `# renovate: datasource=github-releases depName=k3s-io/k3s`. It opens a PR on new releases. Never auto-merge k3s upgrades: read the release notes, upgrade node by node.
+
+### Task 1: download the installer
+
+```yaml
+- name: Download the k3s install script
+  ansible.builtin.get_url:
+    url: "https://raw.githubusercontent.com/k3s-io/k3s/{{ k3s_version }}/install.sh"
+    dest: /usr/local/bin/k3s-install.sh
+    mode: "0755"
+```
+
+- **`ansible.builtin.get_url`** = the module's full name (FQCN: collection + module). Plain `get_url` works, but the full name is the modern standard, `ansible-lint` asks for it, and it's unambiguous.
+- **URL from the pinned release**, not `https://get.k3s.io` (which always serves the *newest* installer). Installer and version always match.
+- **`dest: /usr/local/bin`**: the standard place for admin-installed programs (k3s itself lands at `/usr/local/bin/k3s`; the official k3s Ansible project uses this same path). Not `/tmp`: wiped on reboot, so it would re-download and report `changed` every time.
+- **`mode: "0755"`**: executable (the next task runs it); only root can modify it, so no one can slip commands into a script root will run. Quoted, so YAML keeps it as text.
+- Downloading and running are **two tasks**: one job each, so a failure points at the right cause.
+
+### Running it: check, apply, apply again
+
+```
+ansible-playbook site.yml --check --diff   # dry run (like terraform plan): changed=1, nothing done
+ansible-playbook site.yml                  # real: changed=1 (downloaded)
+ansible-playbook site.yml                  # again: changed=0, ok (already there) = idempotent
+ssh ubuntu@192.168.252.5 ls -l /usr/local/bin/k3s-install.sh
+# -rwxr-xr-x 1 root root 38620 ...  → mode 0755 ✓, owned by root because of become ✓
+```
+
+**Reading the output:**
+
+- `TASK [Gathering Facts]` runs first in every play.
+- `TASK [k3s_server : Download...]` = `role : task name`.
+- The **recap**: `ok` = tasks that ran fine; `changed` = tasks that changed the server; `unreachable` = SSH failed; `failed` = errors; `skipped` / `rescued` / `ignored` are for conditions and error handling.
+
+> **One-liner:** A role keeps steps in `tasks/` and their values in `defaults/`; the play maps a group to roles with `become`; I pin the k3s version and fetch the installer from that exact release, and a second run showing `changed=0` proves it's idempotent.
+
 ## Commands
 
 ```
@@ -198,7 +274,8 @@ ansible all -m ping -f 1                   # one host at a time (compare speed)
 ./inventory/multipass.py --help            # usage
 ansible-doc <module>                       # manual + examples
 ansible-doc -l                             # all installed modules
-ansible-playbook site.yml --check --diff   # dry run, like terraform plan
+ansible-playbook site.yml --check --diff   # dry run, like terraform plan (--diff shows file content changes)
+ansible-playbook site.yml                  # run; run twice → changed=0 proves idempotency
 ansible-playbook site.yml --limit k3s-worker-1   # one host only
 ansible-playbook site.yml -v               # more detail (-vvv shows SSH)
 ```
