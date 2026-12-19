@@ -181,6 +181,5 @@ EKS runs the control plane, and managed node groups provide the workers. No SSH,
 ## To write up
 
 - ADR 0003: Ansible installs k3s, with a dynamic inventory.
-- ADR: MetalLB + Gateway API/Envoy Gateway (disable ServiceLB and Traefik in k3s).
 - ADR (later): move state to MinIO, which supersedes 0002.
 - Task before Phase 4: import `infra` into Terraform + ruleset.
