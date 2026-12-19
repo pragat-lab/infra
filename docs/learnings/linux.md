@@ -49,6 +49,12 @@ The shebang decides the language; Ansible only wants JSON back.
 
 > **One-liner:** The `x` bit lets the kernel run a file; for a script, the kernel reads the `#!` line and starts that interpreter with the file. Ansible uses "is it executable?" to decide "run it" vs "read it".
 
+## Exit codes
+
+- Every program ends with a number: **0 = success**, anything else = failure. `echo $?` shows the last one.
+- **2** is the usual "wrong usage" code (Python's `argparse` uses it).
+- Scripts, CI and Ansible decide "did it work?" from this number, not from the text printed. So a script should exit non-zero on failure, never print an error and exit 0.
+
 ## Commands
 
 ```
@@ -58,4 +64,5 @@ head -c 2 file | xxd       # 2321 = "#!" → a script with a shebang
 file /bin/ls               # binary type (Mach-O / ELF)
 file script.py             # "Python script text executable"
 which env python3          # what the shebang will find
+echo $?                    # exit code of the last command
 ```

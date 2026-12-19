@@ -86,6 +86,16 @@
 
 ### My script, as built (`inventory/multipass.py`)
 
+0. **Read the arguments (`argparse`)**. Ansible's contract:
+
+   | Ansible runs | Expects |
+   |---|---|
+   | `--list` | all groups + `_meta` |
+   | `--host <name>` | that host's variables only |
+
+   - A mutually exclusive group with `required=True`: exactly one of the two. No argument, a typo or both → a usage error and **exit code 2**. Not 0 = failure, so Ansible and CI notice.
+   - `--host` prints `{}` and stops (`raise SystemExit(0)`) before calling Multipass. Every host's variables are already in `_meta`, so there's nothing extra; Ansible never actually calls `--host` when `_meta` is present.
+   - Why bother: follow the contract exactly, and **fail loudly on wrong input** rather than quietly returning something. `--help` comes for free.
 1. `subprocess.run(["multipass", "list", "--format", "json"], capture_output=True, text=True, check=True)`
    - a list, not a string: no shell, so nothing gets misread
    - `capture_output`: catch the output instead of printing it
@@ -183,7 +193,9 @@ ansible-config dump --only-changed         # what I changed, and from where
 ansible-inventory --graph                  # who Ansible sees
 ansible all -m ping                        # login + Python works
 ansible all -m ping -f 1                   # one host at a time (compare speed)
-./inventory/multipass.py                   # what my inventory script returns
+./inventory/multipass.py --list            # what my inventory script returns
+./inventory/multipass.py --host k3s-server # {} (vars already in _meta)
+./inventory/multipass.py --help            # usage
 ansible-doc <module>                       # manual + examples
 ansible-doc -l                             # all installed modules
 ansible-playbook site.yml --check --diff   # dry run, like terraform plan

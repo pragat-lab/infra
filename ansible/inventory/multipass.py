@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
+import argparse
 import json
 import subprocess
+
+parser = argparse.ArgumentParser(description="Ansible inventory from Multipass")
+group = parser.add_mutually_exclusive_group(required=True)
+group.add_argument("--list", action="store_true", help="all groups and hosts")
+group.add_argument("--host", help="variables for one host")
+args = parser.parse_args()
+
+if args.host:
+    print(json.dumps({}))
+    raise SystemExit(0)
 
 result = subprocess.run(
     ["multipass", "list", "--format", "json"],
