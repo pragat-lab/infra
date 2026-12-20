@@ -34,10 +34,10 @@
 - name: Read the join token
   ansible.builtin.slurp:
     src: /var/lib/rancher/k3s/server/node-token
-  register: k3s_token_file
+  register: k3s_server_token_file
   no_log: true
 
 - name: Keep the join token for the workers
   ansible.builtin.set_fact:
-    k3s_token: "{{ k3s_token_file.content | b64decode | trim }}"
+    k3s_server_token: "{{ k3s_server_token_file.content | b64decode | trim }}"
   no_log: true

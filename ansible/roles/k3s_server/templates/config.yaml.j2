@@ -1,5 +1,5 @@
 # Managed by Ansible. Manual changes will be overwritten.
 disable:
-{% for item in k3s_disable %}
+{% for item in k3s_server_disable %}
   - {{ item }}
 {% endfor %}
