@@ -9,6 +9,7 @@ Decisions (what I chose) live in [../decisions](../decisions); these files expla
 | [ansible.md](ansible.md) | how a run works, module → role, inventory, config |
 | [vms-and-ssh.md](vms-and-ssh.md) | Multipass, cloud-init, SSH keys, host keys, ssh-agent |
 | [linux.md](linux.md) | permissions, how programs start (`execve`, shebang), why scripts need `x` |
+| [future-work.md](future-work.md) | things decided for later, each with its reason |
 | [lab-vs-production.md](lab-vs-production.md) | every choice: what my lab does vs what the cloud does, and why |
 
 **How to revise:** read the one-liner, explain it out loud without looking, then reread only where I got stuck.

@@ -68,6 +68,18 @@ A new VM means a new host key, so SSH warns "host key changed" (it could be an i
 
 > **One-liner:** The env var says which key, the agent keeps it unlocked and signs login challenges without handing the key out; Ansible runs `ssh`, and `ssh` finds the agent through `SSH_AUTH_SOCK`.
 
+## Time on VMs
+
+1. A VM **counts time itself**.
+2. Mac sleeps → VMs **paused** → their clocks stop → they wake up behind (worker-2: ~9 hours).
+3. A time service (`systemd-timesyncd`) asks an internet time server (NTP) for the real time and fixes the clock, but **only on its schedule** (up to ~30 minutes apart). So each VM gets fixed at a different moment, and `synced=yes` only means the *last* check worked.
+4. Until it's fixed, anything that checks dates fails. **Certificates have a "valid from" date**: a worker whose clock is behind thinks the server's certificate is "not yet valid" and refuses to connect, so it can't join.
+5. Fix: **chrony** with `makestep` (corrects big gaps immediately). Cloud images ship it by default. AWS rejects API calls if the clock is more than ~5 minutes off.
+
+How I noticed: on the server, the node was 116 seconds old but its pods were 9 hours old. The clock jumped during the install, and the server's certificate was dated ~10 hours before I installed k3s.
+
+> **One-liner:** Cluster nodes must agree on the time because certificates and tokens check dates; paused VMs freeze their clocks, so I use chrony, which fixes big gaps right away.
+
 ## Pods are not VMs
 
 Pods are containers that Kubernetes creates and replaces all the time. They get no cloud-init and no SSH keys, nobody SSHes into them, and Ansible never touches them. Ansible works on **nodes** (VMs); Kubernetes and Argo CD work on **pods**.

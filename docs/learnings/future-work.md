@@ -1,0 +1,83 @@
+# Future work
+
+Things I decided to do later. Each has the reason, so I remember why it matters.
+
+## Time sync (chrony)
+
+- **Why:** when my Mac sleeps, the VMs are paused and their clocks freeze. They wake up hours behind (worker-2 was about 9 hours behind and still said `synced=yes`). Certificates check dates, so a node with a wrong clock can't trust the server: "certificate is not yet valid".
+- **Do:** a `common` role that runs on **all** nodes before the k3s roles. It installs **chrony** with `makestep` (jump straight to the right time when the gap is big) and replaces `systemd-timesyncd`.
+- **Check:** `chronyc tracking` shows the current offset.
+- **Quick fix until then:** `sudo systemctl restart systemd-timesyncd` on the VM (asks for the time right away). Check all clocks after the Mac wakes up.
+- **Learn more:** how NTP works (ask a time server, subtract the network delay, jump or glide the clock).
+
+### Failure demo (to see it for real)
+
+Safe on a worker that hasn't joined yet:
+
+```
+# give worker-2 the server's CA (public part)
+ssh ubuntu@192.168.252.5 sudo cat /var/lib/rancher/k3s/server/tls/server-ca.crt | ssh ubuntu@192.168.252.7 'cat > /tmp/k3s-ca.crt'
+
+# clock right → works (prints a certificate)
+ssh ubuntu@192.168.252.7 curl -sS --cacert /tmp/k3s-ca.crt https://192.168.252.5:6443/cacerts
+
+# break the clock on purpose (before the server cert's "valid from" date;
+# check it with: sudo openssl x509 -in /var/lib/rancher/k3s/server/tls/serving-kube-apiserver.crt -noout -startdate)
+ssh ubuntu@192.168.252.7 'sudo timedatectl set-ntp false && sudo date -s "2026-12-19 10:00:00 UTC"'
+
+# same command → "SSL certificate problem: certificate is not yet valid"
+ssh ubuntu@192.168.252.7 curl -sS --cacert /tmp/k3s-ca.crt https://192.168.252.5:6443/cacerts
+
+# fix it back, clean up
+ssh ubuntu@192.168.252.7 'sudo timedatectl set-ntp true && sudo systemctl restart systemd-timesyncd && date -u'
+ssh ubuntu@192.168.252.7 rm /tmp/k3s-ca.crt
+```
+
+Screenshot the working and the failing call side by side for the Phase 3 post.
+
+## Supply chain: pin downloads by content, not by name
+
+**The problem:** a git tag like `v1.37.4+k3s1` is a *name*, and names can be moved. If someone moves the tag (or swaps a release file), the same URL serves different code, and it runs as root.
+
+**Words:**
+- **SHA-256** is the *algorithm*: it turns any file into a 64-character fingerprint. Change one byte → a totally different fingerprint.
+- **A checksum** is the *fingerprint you saved*. "Installer checksum" = the SHA-256 fingerprint of `install.sh`, written in our defaults. Ansible re-computes it after each download and fails the task if it doesn't match.
+
+**Two files to pin (both run as root):**
+
+| File | Where it comes from | Today | Fix |
+|---|---|---|---|
+| `install.sh` (the installer) | git tag URL | name only | `k3s_install_sha256` in defaults + `checksum: "sha256:{{ k3s_install_sha256 }}"` on the `get_url` task |
+| `k3s` (the program) | GitHub release file, downloaded *by* the installer | checked against a checksum file from the **same** release (swap both → passes) | download it ourselves with `get_url` + our own `k3s_sha256`, then run the installer with `INSTALL_K3S_SKIP_DOWNLOAD=true` |
+
+- Get a hash: `curl -sL "<url>" | shasum -a 256`. Check the VM architecture first (`uname -m`, likely arm64) for the program.
+- Do it in **both** roles (server and agent), so put the download in a shared place (a `common`/`k3s_download` role).
+- Update the hashes in the same commit as every version bump (Renovate can't compute them).
+- **Test the failure:** change one character of the hash → the run must fail with a checksum mismatch. Then restore.
+- **Bonus:** `--check` then shows the download as `ok` (without a checksum, `get_url` always says `changed` in check mode).
+- **Same idea elsewhere:** GitHub Actions pinned to a commit SHA instead of `@v4`; container images pinned by `@sha256:` digest.
+
+## Protect the repos
+
+- Import `infra` into Terraform (import block, plan must show 0 changes), `prevent_destroy`, a ruleset on `main` with the GitHub App as bypass actor. Before Phase 4.
+- The `gitops` repo gets its ruleset from day one.
+
+## Terraform state to MinIO
+
+- A MinIO outside the k3s VMs; the state bucket made by a tiny config with local state; `use_lockfile = true`; `terraform init -migrate-state`. Then ADR 0002 is superseded.
+
+## CI
+
+- Check-only first (no secrets): `terraform fmt -check`, `terraform validate`, `ansible-lint`.
+- Later: a self-hosted runner in a dedicated, ephemeral VM; only push-to-main / manual triggers (the repo is public).
+- A separate CI SSH key in a GitHub environment secret.
+
+## Version updates
+
+- Renovate for `k3s_version` (with a `# renovate:` comment) and, later, Helm charts.
+- Dependabot for GitHub Actions and Terraform providers.
+
+## Smaller
+
+- Split `load-env.sh` per tool, so Ansible doesn't get Terraform's secrets (or use direnv).
+- k3s now bundles the Gateway API CRDs (`helm-install-gateway-api-crd`). If an ingress chart also installs them, pick one owner.

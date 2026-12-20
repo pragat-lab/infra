@@ -178,8 +178,6 @@ gitops/
 
 EKS runs the control plane, and managed node groups provide the workers. No SSH, no Ansible k3s install: **Phase 3 disappears.** I build it by hand to understand what's underneath, for when EKS breaks, or on bare metal and VPS.
 
-## To write up
+## Later
 
-- ADR 0003: Ansible installs k3s, with a dynamic inventory.
-- ADR (later): move state to MinIO, which supersedes 0002.
-- Task before Phase 4: import `infra` into Terraform + ruleset.
+See [future-work.md](future-work.md).
