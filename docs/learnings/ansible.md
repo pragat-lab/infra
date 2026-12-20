@@ -261,6 +261,26 @@ ssh ubuntu@192.168.252.5 ls -l /usr/local/bin/k3s-install.sh
 
 > **One-liner:** A role keeps steps in `tasks/` and their values in `defaults/`; the play maps a group to roles with `become`; I pin the k3s version and fetch the installer from that exact release, and a second run showing `changed=0` proves it's idempotent.
 
+## Linting: `ansible-lint`
+
+| Tool | Checks |
+|---|---|
+| `ansible-playbook site.yml --syntax-check` | structure only |
+| `ansible-lint` | best practices (uses yamllint for YAML style); profiles from `min` to `production` |
+| `ansible-lint --fix` | the formatter: auto-fixes what is safe (newlines, `---`, FQCN). Always `git diff` after. |
+
+What it caught in my first role (went from `min` to `production`):
+
+- **`yaml[new-line-at-end-of-file]`**: Unix tools expect every line, including the last, to end with a newline. Fix once: VS Code "Files: Insert Final Newline".
+- **`var-naming[no-role-prefix]`**: all roles share **one variable bag per host**, so two roles using `token` would silently overwrite each other. Role variables get the role's name as a prefix (`k3s_server_token`). A value **shared** by several roles (`k3s_version`) goes in `inventory/group_vars/all.yml` instead.
+- It also caught a real bug: I had renamed a variable in the template but not in `defaults`, so the next run would have failed with "undefined variable".
+
+**Ignore** the warnings at the top of the output (`CryptographyDeprecationWarning`, deprecated callbacks): they come from the tool's own install, not my code.
+
+**Where it runs in production:** the editor (Red Hat's Ansible extension), a pre-commit hook, and CI on every PR.
+
+> **One-liner:** `ansible-lint` is the code reviewer and `--fix` the formatter; prefix role variables to avoid clashes in the shared variable bag, put shared values in group_vars, and a refactor is safe when the next run shows `changed=0`.
+
 ## Commands
 
 ```
@@ -278,4 +298,6 @@ ansible-playbook site.yml --check --diff   # dry run, like terraform plan (--dif
 ansible-playbook site.yml                  # run; run twice → changed=0 proves idempotency
 ansible-playbook site.yml --limit k3s-worker-1   # one host only
 ansible-playbook site.yml -v               # more detail (-vvv shows SSH)
+ansible-lint                               # best-practice check; aim for profile 'production'
+ansible-lint --fix                         # auto-format, then git diff
 ```
