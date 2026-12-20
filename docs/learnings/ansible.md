@@ -261,6 +261,35 @@ ssh ubuntu@192.168.252.5 ls -l /usr/local/bin/k3s-install.sh
 
 > **One-liner:** A role keeps steps in `tasks/` and their values in `defaults/`; the play maps a group to roles with `become`; I pin the k3s version and fetch the installer from that exact release, and a second run showing `changed=0` proves it's idempotent.
 
+## Workers join, and the kubeconfig comes home
+
+`site.yml` now has 3 plays, run in order (hosts inside a play run in parallel):
+
+| Play | Hosts | Does |
+|---|---|---|
+| 1 | server | `k3s_server` role: config, install, service, then **`slurp` the join token** into `k3s_server_token` (`no_log`) |
+| 2 | workers | `k3s_agent` role: config with server URL + token (`0600`, `diff: false`), install with `INSTALL_K3S_EXEC=agent`, service `k3s-agent` |
+| 3 | server | read `/etc/rancher/k3s/k3s.yaml`, write it **on my Mac** at `~/.kube/pragat-lab.yaml` (`0600`) with `127.0.0.1` → server IP |
+
+**New pieces:**
+
+- **`hostvars`**: one host reads another host's variables. The agent template uses `hostvars[groups['server'][0]]['k3s_server_token']` and `['ansible_host']`: no IP or token typed by hand. Works because play 1 ran first in the same run.
+- **The secret never lands in git or on my Mac**: token goes server → Ansible memory → worker config file.
+- **`no_log` vs `diff: false`**: `no_log` hides the whole task result (also errors) — right when the *result* is the secret (`slurp`). `diff: false` hides only the file diff — right when the secret is in a *templated file*, and errors stay readable.
+- **`delegate_to: localhost`** + **`become: false`**: run this task on my Mac, as me (not root).
+- **Why `slurp` + `copy`, not `fetch`**: I change the file after reading it. `fetch` + edit would differ from the server copy every run → `changed` forever. Building the final content and writing it once → `ok` on the next run.
+- **`ROLES <none>`** on workers: the column reads `node-role.kubernetes.io/*` labels, and a node may not give itself a role label (NodeRestriction). Cosmetic.
+
+**Why a kubeconfig instead of SSH:** the api-server (`:6443`) is the cluster's only door; the kubeconfig holds its address, the CA to check it, and my identity (here: admin cert). SSH + sudo gives the whole machine; the kubeconfig gives only the API, which is checked (RBAC) and can be logged. Production: no secret in the file, an `exec` plugin gets a short-lived token via SSO/OIDC; CI uses OIDC; Argo CD uses its in-cluster ServiceAccount. Without credentials the API answers `401 Unauthorized`.
+
+```
+export KUBECONFIG=~/.kube/pragat-lab.yaml
+kubectl get nodes            # 3 Ready, from my Mac
+kubectl get nodes -v=6       # see the HTTPS calls
+```
+
+> **One-liner:** play 1 installs the server and reads the token, play 2 lets the workers borrow it through `hostvars` and join, play 3 brings the admin kubeconfig to my Mac (`0600`, real IP); a second run with `changed=0` on all hosts proves the whole flow is idempotent.
+
 ## Linting: `ansible-lint`
 
 | Tool | Checks |
