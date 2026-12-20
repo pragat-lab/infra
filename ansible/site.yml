@@ -4,3 +4,9 @@
   become: true
   roles:
     - k3s_server
+
+- name: Install k3s agents
+  hosts: workers
+  become: true
+  roles:
+    - k3s_agent
