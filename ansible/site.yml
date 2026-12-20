@@ -10,3 +10,32 @@
   become: true
   roles:
     - k3s_agent
+
+- name: Get the kubeconfig onto this Mac
+  hosts: server
+  become: true
+  vars:
+    kubeconfig_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube"
+  tasks:
+    - name: Read the kubeconfig from the server
+      ansible.builtin.slurp:
+        src: /etc/rancher/k3s/k3s.yaml
+      register: k3s_kubeconfig
+      no_log: true
+
+    - name: Make sure ~/.kube exists on this Mac
+      ansible.builtin.file:
+        path: "{{ kubeconfig_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+
+    - name: Write the kubeconfig on this Mac with the server IP
+      ansible.builtin.copy:
+        content: "{{ k3s_kubeconfig.content | b64decode | replace('127.0.0.1', ansible_host) }}"
+        dest: "{{ kubeconfig_dir }}/pragat-lab.yaml"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      no_log: true
