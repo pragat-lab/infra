@@ -12,8 +12,15 @@ jobs:
   terraform:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         dir: [terraform/github, terraform/vms]
+    env:
+      # Placeholders so `terraform validate` can read the GitHub provider block.
+      # Not secrets: validate never logs in.
+      GITHUB_APP_ID: "1"
+      GITHUB_APP_INSTALLATION_ID: "1"
+      GITHUB_APP_PEM_FILE: placeholder
     defaults:
       run:
         working-directory: ${{ matrix.dir }}
