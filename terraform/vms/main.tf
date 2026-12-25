@@ -19,5 +19,5 @@ resource "multipass_instance" "worker" {
   wait_for_cloud_init = true
 }
 
-output "server_ip"  { value = multipass_instance.server.ipv4[0] }
+output "server_ip" { value = multipass_instance.server.ipv4[0] }
 output "worker_ips" { value = multipass_instance.worker[*].ipv4[0] }
