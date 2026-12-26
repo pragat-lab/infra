@@ -30,3 +30,10 @@ moved {
   from = github_repository_ruleset.infra_main
   to   = module.infra.github_repository_ruleset.main
 }
+
+module "gitops" {
+  source = "./modules/protected-repo"
+  name        = "gitops"
+  description = "What runs in my k3s cluster: Argo CD apps, manifests and Helm values"
+  auto_init = true
+}
