@@ -5,7 +5,7 @@ Decisions (what I chose) live in [../decisions](../decisions); these files expla
 
 | File | Covers |
 |---|---|
-| [terraform.md](terraform.md) | state, outputs, locking, remote state, importing the `infra` repo |
+| [terraform.md](terraform.md) | state, outputs, locking, remote state, importing the `infra` repo, modules, `moved`, org as code |
 | [ansible.md](ansible.md) | how a run works, module → role, inventory, config, the 3 plays, linting |
 | [ci.md](ci.md) | CI vs CD, what my CI checks, what it caught, why a fork PR can't steal secrets |
 | [vms-and-ssh.md](vms-and-ssh.md) | Multipass, cloud-init, SSH keys, host keys, ssh-agent |

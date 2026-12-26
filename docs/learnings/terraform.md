@@ -96,10 +96,117 @@
   - **No bypass for the App** (I first planned one): a ruleset controls **pushes/merges to `main`**; Terraform never pushes code, it only calls the **settings API** (Administration permission). A bypass would let the App push straight to `main` and skip CI: extra power for nothing. Emergency exit: as org owner I can switch a ruleset off in GitHub's settings.
 - Some teams exclude the admin repo and set it up by hand once. Both patterns are real.
 - **My App:** `pragat-lab-terraform`, installed on **All repositories** with **Administration: write**. Repo access is an **org** setting (Third-party Access → GitHub Apps); permissions are set in the **App's** settings, and the org must accept changes. Stricter: "Only select repositories" (least privilege).
-- **Status:** `infra` is imported with `prevent_destroy` (done). The **ruleset** for `main` is written (branch `phase-4-ruleset`), not applied yet: PR required (0 approvals, since I can't approve my own PR), the 3 CI checks required (from GitHub Actions, `integration_id = 15368`, so nobody can post a fake ✅), branch up to date, linear history, no force-push, no deletion.
+- **Status (done):** `infra` is imported with `prevent_destroy`, and `main` has an **active ruleset**: PR required (0 approvals, since I can't approve my own PR), the 3 CI checks required (from GitHub Actions, `integration_id = 15368`, so nobody can post a fake ✅), branch up to date, linear history, no force-push, no deletion. Both now live in the `protected-repo` module (below).
+- **Proved:** a direct `git push` to `main` was rejected: `GH013: Repository rule violations found ... Changes must be made through a pull request ... 3 of 3 required status checks are expected.`
 - **Still by hand forever:** the org and the GitHub App (Terraform needs the App to log in). Every company has a few bootstrap things; document them (ADR 0001).
 
 > **One-liner:** Import makes Terraform adopt an existing resource without changing it (generate the config, clean it, plan must show 0 changes); a repo can manage itself safely because Terraform runs from a checkout and the API, with `prevent_destroy` as the guardrail.
+
+## Modules: write a pattern once, use it many times
+
+**The problem:** `infra` needed ~65 lines (repo + ruleset + `prevent_destroy`), and `gitops` needs the same. Copy-paste means every repo is a separate copy, and one day a fix lands in one copy and not the others.
+
+**A module is a cookie cutter:** the shape is written once; each use only sets what differs. It's Terraform's version of an Ansible role.
+
+| Ansible | Terraform |
+|---|---|
+| role (`roles/k3s_agent/`) | module (`modules/protected-repo/`) |
+| `defaults/main.yml` | `variables.tf` (inputs, optional defaults) |
+| `tasks/main.yml` | `main.tf` (what it creates) |
+| `roles: - k3s_agent` | `module "gitops" { source = ... }` |
+| Jinja2 `{% for %}` | `dynamic` block + `for_each` |
+
+**Root vs module:** a **root** (`terraform/github/`, `terraform/vms/`) is a project I run `plan`/`apply` in: its own state, lock file and provider versions, so a mistake in one can't touch the other (separate blast radius). A **module** has no state; a root uses it.
+
+### My module: `terraform/github/modules/protected-repo/`
+
+```
+versions.tf    which provider: source = "integrations/github", version = ">= 6.0"
+variables.tf   the knobs: name, description, visibility (public), auto_init (false), required_checks ([])
+main.tf        the shape: github_repository "this" + github_repository_ruleset "main"
+```
+
+- **`versions.tf` in every module:** without `source = "integrations/github"`, Terraform guesses `hashicorp/github` (doesn't exist) and `init` fails. A module sets only a **minimum** (`>=`); the root (`~> 6.0`) and the lock file pick the exact version.
+- **Variables:** `type` is checked before anything runs; **no `default` = required**; read as `var.name`.
+- **The repo (`"this"`, the habit for a module's one main thing):** the knobs plugged in, plus fixed settings for every repo: issues/projects/wiki on, secret scanning + push protection, `prevent_destroy` (must be a literal `true`, never a variable, so nobody can switch it off by passing a value).
+- **The ruleset:** `repository = github_repository.this.name` (also tells Terraform: repo first, then ruleset).
+- **`auto_init`** only matters when creating: a first commit so `main` exists for the ruleset and for Argo CD.
+- **`required_checks`:** a repo without CI must not require checks, or nothing could ever merge.
+
+### `dynamic` blocks: loops that write blocks
+
+```hcl
+dynamic "required_status_checks" {
+  for_each = length(var.required_checks) > 0 ? [1] : []   # the "if": write it 1 time or 0 times
+  content {
+    strict_required_status_checks_policy = true
+
+    dynamic "required_check" {
+      for_each = var.required_checks                     # one block per check name
+      content {
+        context        = required_check.value            # the current item
+        integration_id = 15368
+      }
+    }
+  }
+}
+```
+
+- `dynamic "X"` writes block `X` once per item in `for_each`; `content` is what goes inside.
+- `cond ? A : B` is Terraform's if/else. `[1]` = a list with one item → write once; `[]` → don't write it.
+- `X.value` is the current item, like `item` in a Jinja2 loop.
+
+### Using it
+
+```hcl
+module "infra" {
+  source      = "./modules/protected-repo"
+  name        = "infra"
+  description = "Infrastructure and GitOps for my home lab: Terraform, Ansible, k3s, Argo CD"
+
+  required_checks = [
+    "ansible",
+    "terraform (terraform/github)",
+    "terraform (terraform/vms)",
+  ]
+}
+```
+
+Everything inside a module copy gets a prefix in its address: `module.infra.github_repository.this` = copy `infra`, type, name.
+
+### Refactoring without recreating: `moved`
+
+Terraform matches code to state **by address**. Moving `infra` into the module changed its address, so without help Terraform would plan **destroy the old + create the new** (and `prevent_destroy` would make the plan fail).
+
+```hcl
+moved {
+  from = github_repository.infra
+  to   = module.infra.github_repository.this
+}
+```
+
+`moved` = same object, new address: Terraform only **renames the entry in its state**; GitHub isn't touched. The finished `import` block had to go too (it pointed at the old address).
+
+**How I did it:**
+
+1. Built the module; `terraform init` (registers modules), `terraform validate` (note: validate only checks a module once something **uses** it).
+2. Replaced the repo, ruleset and import blocks with `module "infra"` + 2 `moved` blocks.
+3. `terraform plan` → `has moved to` ×2, **`0 to add, 0 to change, 0 to destroy`**, `40 unchanged attributes`, ruleset ID unchanged (`30545898`).
+4. PR → green CI (required by the ruleset) → merge.
+5. From `main`: `plan -out=moved.tfplan` → `apply moved.tfplan`. Apply was needed even with 0 changes: it **writes the new addresses into the state**. `terraform state list` now shows `module.infra.…`.
+6. `moved` blocks stay for now (harmless after apply, a record of the rename).
+
+**Levels, roughly:** resources/variables (beginner) → state, import, modules, `for_each`, `lifecycle` (intermediate, everyday) → `dynamic`, `moved`, refactoring without recreating, `terraform test` (advanced). Public modules exist too: `terraform-aws-modules/vpc/aws` builds a whole AWS network in ~15 lines.
+
+> **One-liner:** A module is a cookie cutter (variables are the knobs, `dynamic` blocks are loops that write blocks); I moved `infra` into a `protected-repo` module with `moved` blocks, so Terraform only renamed its state and the plan showed 0 changes.
+
+## Managing a whole GitHub org as code
+
+- Terraform **can't create** an org on Free/Team plans (no API); on **Enterprise Cloud** it can (`github_enterprise_organization`). The org + the App stay my hand-made bootstrap.
+- It **can manage everything inside**: `github_organization_settings`, `github_organization_ruleset`, teams and memberships, repos, rulesets, Actions secrets.
+- Same move as the repo: import → `-generate-config-out` → clean → plan 0 → apply. Check each resource's **Import** section for its ID format.
+- Org settings need the App's **organization** Administration permission: a much bigger key (some companies use a separate App for it).
+- Big companies keep one heavily protected central repo with a folder (and separate state) per org. Many split GitHub into orgs for security, audience and ownership (`aws` / `awslabs` / `aws-samples`; `kubernetes` / `kubernetes-sigs`). Kubernetes manages its orgs as YAML in the public `kubernetes/org` repo, applied by peribolos: joining = a PR. Same principle as Terraform: desired state in git, reconciled automatically.
 
 ## Commands
 
@@ -114,5 +221,8 @@ terraform force-unlock <LOCK_ID>         # clear a stuck lock
 terraform plan -generate-config-out=generated.tf   # write code for import blocks
 terraform plan -out=x.tfplan && terraform apply x.tfplan   # apply exactly what I reviewed
 terraform init -backend=false && terraform validate        # CI: check code without state or login
+terraform init                           # again after adding a module or provider
+terraform fmt -recursive                 # format, including modules/
+terraform providers schema -json         # every field the editor's autocomplete knows
 git check-ignore -v terraform.tfstate    # prove state is gitignored
 ```

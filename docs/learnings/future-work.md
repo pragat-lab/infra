@@ -60,7 +60,9 @@ Screenshot the working and the failing call side by side for the Phase 3 post.
 ## Protect the repos
 
 - ✅ `infra` imported into Terraform with `prevent_destroy` (see [terraform.md](terraform.md)).
-- ⏳ Ruleset on `main` (branch `phase-4-ruleset`): PR + 3 CI checks + linear history, no force-push/deletion. **No bypass actor** (Terraform never pushes code).
+- ✅ Ruleset on `main`: PR + 3 CI checks + linear history, no force-push/deletion. **No bypass actor** (Terraform never pushes code). Moved into the `protected-repo` module.
+- Org settings as code (`github_organization_settings`: secret scanning for new repos, who can create public repos). Needs the App's organization Administration permission, so decide if it's worth the bigger key.
+- Delete the `moved` blocks in `terraform/github/main.tf` once they're no longer useful as a record.
 - Turn on **Dependabot alerts** (`vulnerability_alerts = true`; the import showed `false`) as its own change.
 - Manage the org's "Require approval for all external contributors" setting in Terraform if the provider supports it (set by hand today).
 - The `gitops` repo gets its ruleset from day one.
