@@ -200,6 +200,41 @@ moved {
 
 > **One-liner:** A module is a cookie cutter (variables are the knobs, `dynamic` blocks are loops that write blocks); I moved `infra` into a `protected-repo` module with `moved` blocks, so Terraform only renamed its state and the plan showed 0 changes.
 
+## Second repo from the module: `gitops`
+
+The payoff of the module: a new protected repo is ~6 lines.
+
+```hcl
+module "gitops" {
+  source      = "./modules/protected-repo"
+  name        = "gitops"
+  description = "What runs in my k3s cluster: Argo CD apps, manifests and Helm values"
+  auto_init   = true
+}
+```
+
+- `auto_init = true`: GitHub makes a first commit (a README), so `main` exists for the ruleset to protect.
+- No `required_checks` yet (`gitops` has no CI), so the `dynamic` block wrote **no** `required_status_checks` block. Add the checks when its CI exists.
+- `plan` → **2 to add**. Apply created the repo first, then the ruleset. I never wrote that order: the ruleset says `repository = github_repository.this.name`, so Terraform knew it depends on the repo (its **dependency graph**).
+- State now tracks 5 things: the playground, `infra` + ruleset, `gitops` + ruleset.
+
+**The ruleset blocked my own PR.** The PR failed `terraform fmt -check` (alignment), and GitHub refused to merge until a `terraform fmt` commit made CI green. Proof that the protection works on me too. Fix for next time: format-on-save in VS Code.
+
+**Changing the module changes every repo that uses it.** One edit (e.g. turn on Dependabot alerts) → the next plan shows a change for `infra` **and** `gitops`. That's the power and the risk (a bad edit hits everything). Read the plan; in bigger setups, modules live in their own repo and each user pins a version with a git ref (`source = "git::https://...//protected-repo?ref=v1.2.0"`), so a change reaches repos one at a time.
+
+**Why I run `apply` from my Mac, not CI:** state lives on my Mac, and GitHub's runners can't see it. A self-hosted runner could, but on a **public** repo a stranger's PR code could run on my machine. So CI only checks (fmt/validate/lint), and I apply from `main` with a saved plan. Production: remote state (S3/MinIO) + apply in CI after merge, or **Atlantis** (a bot that runs `plan` as a PR comment and `apply` on approval).
+
+**Dependabot, two different things:**
+
+| | Alerts | Version updates |
+|---|---|---|
+| What | Warns when something I use has a known vulnerability | Opens PRs to bump versions, even without a vulnerability |
+| Turned on by | Repo setting (`vulnerability_alerts = true` in Terraform) | A `.github/dependabot.yml` file in the repo |
+
+**`.tfplan` won't open in VS Code:** it's a binary file (a zip), made for Terraform, not humans. Read it with `terraform show x.tfplan` (or `-json` for tools). It can hold sensitive values: gitignored, and deleted after apply.
+
+> **One-liner:** With the module, `gitops` was ~6 lines and 2 resources, made in the right order from the dependency graph; the ruleset even blocked my own unformatted PR.
+
 ## Managing a whole GitHub org as code
 
 - Terraform **can't create** an org on Free/Team plans (no API); on **Enterprise Cloud** it can (`github_enterprise_organization`). The org + the App stay my hand-made bootstrap.
@@ -220,6 +255,7 @@ terraform init -migrate-state            # move state to a new backend
 terraform force-unlock <LOCK_ID>         # clear a stuck lock
 terraform plan -generate-config-out=generated.tf   # write code for import blocks
 terraform plan -out=x.tfplan && terraform apply x.tfplan   # apply exactly what I reviewed
+terraform show x.tfplan                  # read a saved plan (it is binary)
 terraform init -backend=false && terraform validate        # CI: check code without state or login
 terraform init                           # again after adding a module or provider
 terraform fmt -recursive                 # format, including modules/
