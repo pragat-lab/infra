@@ -55,12 +55,30 @@
   }
   ```
 
-- **Steps:**
-  1. `terraform plan -generate-config-out=generated.tf`: Terraform writes the matching resource block for me.
-  2. Clean it up until plan shows **`1 to import, 0 to add, 0 to change, 0 to destroy`**. Any change = my code doesn't match reality yet.
-  3. Apply (it only records the repo in state).
-  4. Remove the import block.
+- **The import block and the resource block do different jobs:** the resource is the blueprint (permanent); the import is a one-time "it already exists, adopt it". Without the import, Terraform would try to **create** a second `infra` repo. After the first apply the import block can be deleted.
+- **Don't hand-write the resource:** every setting left out gets the provider's **default**, which may differ from reality (my repo has issues/wiki/projects **on**; the provider's default is **off**), so plan would want to change the repo.
 - Almost every company has hand-made resources from before Terraform; import is how they're brought under code.
+
+### How I imported `infra` (done)
+
+1. `source ./load-env.sh` (import really logs in to GitHub as the App to read the repo).
+2. Wrote **only** the import block in `main.tf`.
+3. `terraform plan -generate-config-out=generated.tf`: Terraform **read the real repo and wrote its settings as code** (a "photo" turned into a blueprint). Nothing changed on GitHub.
+4. Cleaned it up, moving it into `main.tf`:
+
+   | Removed | Kept |
+   |---|---|
+   | computed: `etag`, `fork` | identity: `name`, `description`, `visibility` |
+   | `null` values | **non-default**: `has_issues`, `has_projects`, `has_wiki` = `true` |
+   | values equal to the provider's default (merge options, commit titles, `topics = []`...) | security: `security_and_analysis` (secret scanning + **push protection**: blocks a push containing a secret) |
+
+5. Added `lifecycle { prevent_destroy = true }`: any plan that would delete the repo stops with an error.
+6. `rm generated.tf` (otherwise the resource is defined twice).
+7. `terraform plan` → **`1 to import, 0 to add, 0 to change, 0 to destroy`**. Plan is the judge: if it shows `~ update`, add back that one setting.
+8. `terraform plan -out=import.tfplan` then `terraform apply import.tfplan`: applies **exactly** the reviewed plan (a plain `apply` re-plans). Plan files are gitignored (`*.tfplan`) because they can hold values.
+9. `terraform plan` → **No changes**. `terraform state list` shows `github_repository.infra`.
+
+**Bootstrap, another way:** I could have written the repo as code first and created it with one manual `terraform apply`, then pushed into it. Import reaches the same end. Either way the **first run is by hand**: CI can't create the repo it lives in. For CI to run `apply` later, state must move off my Mac (MinIO/S3).
 
 ## A repo that manages itself
 
@@ -74,13 +92,14 @@
   GitHub is just the API being changed.
 - **Guardrails:**
   - `lifecycle { prevent_destroy = true }` (it can't delete its own repo)
-  - the GitHub App as a **bypass actor** on rulesets (a bad rule can't lock everyone out)
   - test rules on a playground repo first
+  - **No bypass for the App** (I first planned one): a ruleset controls **pushes/merges to `main`**; Terraform never pushes code, it only calls the **settings API** (Administration permission). A bypass would let the App push straight to `main` and skip CI: extra power for nothing. Emergency exit: as org owner I can switch a ruleset off in GitHub's settings.
 - Some teams exclude the admin repo and set it up by hand once. Both patterns are real.
 - **My App:** `pragat-lab-terraform`, installed on **All repositories** with **Administration: write**. Repo access is an **org** setting (Third-party Access → GitHub Apps); permissions are set in the **App's** settings, and the org must accept changes. Stricter: "Only select repositories" (least privilege).
-- **Current gap:** `terraform/github` manages only `tf-playground`; there's **no ruleset yet**, and `infra`'s `main` is unprotected. To do before Phase 4: import `infra`, `prevent_destroy`, ruleset with the App as bypass.
+- **Status:** `infra` is imported with `prevent_destroy` (done). The **ruleset** for `main` is written (branch `phase-4-ruleset`), not applied yet: PR required (0 approvals, since I can't approve my own PR), the 3 CI checks required (from GitHub Actions, `integration_id = 15368`, so nobody can post a fake ✅), branch up to date, linear history, no force-push, no deletion.
+- **Still by hand forever:** the org and the GitHub App (Terraform needs the App to log in). Every company has a few bootstrap things; document them (ADR 0001).
 
-> **One-liner:** Import makes Terraform adopt an existing resource without changing it (plan must show 0 changes); a repo can manage itself safely because Terraform runs from a checkout and the API, with `prevent_destroy` and a bypass actor as guardrails.
+> **One-liner:** Import makes Terraform adopt an existing resource without changing it (generate the config, clean it, plan must show 0 changes); a repo can manage itself safely because Terraform runs from a checkout and the API, with `prevent_destroy` as the guardrail.
 
 ## Commands
 
@@ -93,5 +112,7 @@ terraform state show multipass_instance.server   # full record of one resource
 terraform init -migrate-state            # move state to a new backend
 terraform force-unlock <LOCK_ID>         # clear a stuck lock
 terraform plan -generate-config-out=generated.tf   # write code for import blocks
+terraform plan -out=x.tfplan && terraform apply x.tfplan   # apply exactly what I reviewed
+terraform init -backend=false && terraform validate        # CI: check code without state or login
 git check-ignore -v terraform.tfstate    # prove state is gitignored
 ```

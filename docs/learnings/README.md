@@ -5,12 +5,13 @@ Decisions (what I chose) live in [../decisions](../decisions); these files expla
 
 | File | Covers |
 |---|---|
-| [terraform.md](terraform.md) | state, outputs, locking, remote state |
-| [ansible.md](ansible.md) | how a run works, module → role, inventory, config |
+| [terraform.md](terraform.md) | state, outputs, locking, remote state, importing the `infra` repo |
+| [ansible.md](ansible.md) | how a run works, module → role, inventory, config, the 3 plays, linting |
+| [ci.md](ci.md) | CI vs CD, what my CI checks, what it caught, why a fork PR can't steal secrets |
 | [vms-and-ssh.md](vms-and-ssh.md) | Multipass, cloud-init, SSH keys, host keys, ssh-agent |
 | [linux.md](linux.md) | permissions, how programs start (`execve`, shebang), why scripts need `x` |
 | [future-work.md](future-work.md) | things decided for later, each with its reason |
-| [lab-vs-production.md](lab-vs-production.md) | every choice: what my lab does vs what the cloud does, and why |
+| [lab-vs-production.md](lab-vs-production.md) | every choice: lab vs cloud; bastion/SSM, kubeconfig in production, k3s vs kubeadm, API gateway |
 
 **How to revise:** read the one-liner, explain it out loud without looking, then reread only where I got stuck.
 

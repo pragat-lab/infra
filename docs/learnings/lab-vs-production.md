@@ -20,7 +20,9 @@ Formal decisions live in [../decisions](../decisions).
 | Ingress | **Gateway API + Envoy Gateway**; k3s Traefik disabled | the same Gateway API (Envoy, Cilium, AWS controller...) | Ingress is frozen; Gateway API is the standard |
 | In-cluster add-ons | **Argo CD** installs them (GitOps) | GitOps; Terraform installs only Argo CD ("GitOps Bridge") | self-healing, everything in git |
 | DNS | nip.io now → later a cheap domain on Cloudflare + ExternalDNS + Cloudflare Tunnel | Route53 + ExternalDNS | the same ExternalDNS tool, no open ports at home |
-| CI | GitHub Actions only | the same | hosted runners for most jobs |
+| CI | GitHub Actions, check-only (fmt, validate, ansible-lint) — see [ci.md](ci.md) | the same + build/scan/push images | hosted runners, no secrets |
+| Cluster access | admin kubeconfig on my Mac (`~/.kube/pragat-lab.yaml`, `0600`) | SSO/OIDC `exec` plugin → short-lived token; admin kubeconfig in a vault | one person |
+| Kubernetes distro | k3s (one binary) | EKS/GKE/AKS; self-managed: kubeadm, RKE2, k3s at the edge | small VMs (1 GB workers) |
 | CI → cloud | n/a yet | OIDC → temporary AWS credentials, no stored keys | later |
 | k3s upgrades | Ansible rerun with a new pinned version | same, or `system-upgrade-controller` synced by Argo CD | decide in day-2 |
 | Argo CD install | bootstrap once (Helm/Ansible/k3s manifests folder) | same, then self-managed | chicken and egg |
@@ -40,6 +42,33 @@ Formal decisions live in [../decisions](../decisions).
 4. **For CI:** OIDC → temporary AWS credentials. With OIDC + SSM, CI stores no secrets at all.
 
 > **One-liner:** My lab uses one static key; production on AWS moves to IAM-controlled access (SSM) or short-lived keys, so there's nothing long-lived to leak.
+
+## Reaching private servers: bastion, ProxyJump, SSM
+
+- In a VPC, servers sit in a **private subnet**: private IP only, no door to the internet. My laptop or a hosted CI runner is **outside**.
+- **Bastion (jump host):** one small server with a public IP and port 22 open only to known IPs. The single guarded entrance: easy to lock down, watch and log.
+- **ProxyJump** (`ssh -J ubuntu@bastion ubuntu@10.0.1.10`): SSH tunnels **through** the bastion in one step. **My key stays on my laptop**; the bastion only forwards the connection. (Copying keys onto the bastion is the bad old way.)
+- **Ansible** just runs `ssh`, so: `ssh_args = -o ProxyJump=ubuntu@bastion` in `ansible.cfg`, or `ProxyJump` in `~/.ssh/config` for `Host 10.0.*`.
+- **SSM Session Manager** (modern AWS): an agent on each EC2 dials **out** to AWS; I connect with IAM. **No open ports, no bastion, no SSH keys**, sessions logged. Ansible: the `amazon.aws.aws_ssm` connection.
+- Or run the control node (Jenkins / a self-hosted runner) **inside** the VPC.
+- **My lab needs none of this:** my Mac is already on the VMs' private network (`192.168.252.x`).
+
+> **One-liner:** Private servers have no internet door; a bastion is the one guarded entrance, ProxyJump tunnels through it without leaving my key there, and SSM removes even the bastion (no open ports, IAM login).
+
+## Cluster access: kubeconfig instead of SSH
+
+- The **api-server** (`https://<server>:6443`) is the cluster's **only door**. `kubectl`, `helm` and Argo CD's installer all talk to it over HTTPS.
+- The **kubeconfig** holds: where the door is (`server`), the CA to check it's real, and **who I am** (here an admin client cert + key). Without it, the API answers `401 Unauthorized`.
+- **SSH + sudo** = the whole machine (files, k3s config, the database). **kubeconfig** = only the cluster API, checked by RBAC and loggable. Nodes stay "cattle"; SSH only for emergencies.
+- **Never in git** (it's the admin key): only on my Mac, `0600`. The `infra` repo holds the Ansible play that fetches it; the `gitops` repo never has one.
+- **Production:**
+  - people: `aws sso login` + `aws eks update-kubeconfig` → the file has **no key**, only an `exec` command that gets a **15-minute token** (GKE: `gke-gcloud-auth-plugin`, AKS/self-hosted: `kubelogin` + OIDC). Leaving the company = SSO disabled = access gone.
+  - CI: **OIDC** → temporary role → token. Nothing stored.
+  - Argo CD: an in-cluster **ServiceAccount**, auto-rotated.
+  - one **break-glass** admin kubeconfig in a vault, audited.
+- **Argo CD needs my kubeconfig only once:** to install it (`helm install`). After that it uses its own ServiceAccount, and I mostly change git, not the cluster.
+
+> **One-liner:** The kubeconfig is the pass to the cluster's only door (the API); production uses short-lived SSO/OIDC tokens instead of stored keys, and Argo CD uses its own ServiceAccount after I bootstrap it.
 
 ## The SSH key in CI
 
@@ -91,6 +120,20 @@ Rule: node and k3s setup → `infra`; anything deployed into Kubernetes → `git
   - big state
 
 > **One-liner:** On AWS the LB runs outside but a controller inside creates it; on a laptop MetalLB is the LB, inside the cluster; both are driven by the same YAML and installed by GitOps.
+
+## Gateway vs API gateway
+
+- A **gateway / ingress** routes: `/orders → orders-service`.
+- An **API gateway** also guards the APIs at the door, once for all services:
+  - **auth** (JWT, OIDC, API keys)
+  - **rate limiting** (per user/client)
+  - retries, timeouts, circuit breaking; CORS, headers
+  - (big platforms) developer portal, analytics, billing
+- **Envoy Gateway covers the core:** `SecurityPolicy` (JWT, OIDC, API key, basic auth, CORS, external auth) and `BackendTrafficPolicy` (rate limits, retries, timeouts, circuit breaking). So: **Envoy Gateway, not Envoy + Kong.**
+- **Kong / Apigee / Tyk:** many APIs sold to outside customers (portals, API products, plugins). **AWS API Gateway:** mostly in front of Lambda; on EKS, teams more often use an ALB + an in-cluster gateway.
+- **Plan:** Phase 6, secure the Go app with JWT/API-key auth + rate limiting as Envoy Gateway policies in `gitops`.
+
+> **One-liner:** An API gateway is a gateway that also enforces auth and rate limits at the door; Envoy Gateway does that with its policy resources, so I don't need Kong.
 
 ## Platform order after k3s
 
@@ -177,6 +220,28 @@ gitops/
 ## What EKS would do for me
 
 EKS runs the control plane, and managed node groups provide the workers. No SSH, no Ansible k3s install: **Phase 3 disappears.** I build it by hand to understand what's underneath, for when EKS breaks, or on bare metal and VPS.
+
+## k3s vs "full" Kubernetes (kubeadm)
+
+- **k3s is certified Kubernetes**: same API, same `kubectl`, same YAML. Only the packaging differs.
+- **Control plane:** api-server (the door), etcd (the state database), scheduler (which node runs a pod), controller-manager (fixes "wanted vs actual"). **Worker:** kubelet (runs pods on its node), kube-proxy (Service networking), containerd (runs containers).
+- **k3s packs them into one program:** `k3s server` = control plane **+** worker parts (so the server also runs pods); `k3s agent` = worker parts only. One server uses **SQLite** instead of etcd (embedded etcd for 3+ servers).
+- **kubeadm** needs ≥2 CPU / ~2 GB per control-plane node and a lot more setup: swap off, kernel modules, containerd, apt repo, `kubeadm init`, a CNI (Calico/Cilium), `kubeadm join` with token + CA hash. **Kubespray** = production kubeadm, written in Ansible.
+- **Swapping later** = only the Ansible roles change (`common` + `control_plane` + `worker`) and the VMs get bigger; inventory, `site.yml` shape, Argo CD and apps stay the same.
+- **Gap:** k3s hides the components (CKA/interviews use kubeadm) → a separate kubeadm exercise later.
+
+> **One-liner:** k3s is real Kubernetes in one binary (`server` = brain + hands, `agent` = hands); I chose it for small VMs and speed, and I'll do kubeadm separately to see each component.
+
+## Cloud credits vs a local lab
+
+- ~$100 of AWS credit: **EKS** ≈ control plane ~$73/month + nodes + NAT gateway + LB ≈ $150+/month → gone in weeks, and forgotten NAT gateways/LBs quietly eat credit. Credits also expire.
+- EKS would also **hide** what I learned in Phase 3 (joining, tokens, certificates, kubeconfig).
+- **Plan:** finish the free local lab, then a **same-day EKS sprint** with Terraform, pointing the **same gitops repo** at it; budget alert at $10; `terraform destroy` the same day.
+
+## Laptops are not servers
+
+- Company laptops are set up by **MDM** (Jamf, Kandji, Intune, Fleet) with Apple Business Manager "zero-touch": the laptop **pulls** its settings whenever it's online; remote lock/wipe. Usually the **IT/endpoint** team's job, not DevOps.
+- Ansible **pushes** over SSH to machines it can reach, so it fits servers, not roaming laptops. Developer tools: a Brewfile, a setup script, `ansible-playbook -c local`, or dev containers.
 
 ## Later
 

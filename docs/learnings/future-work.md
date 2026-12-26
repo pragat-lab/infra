@@ -59,7 +59,10 @@ Screenshot the working and the failing call side by side for the Phase 3 post.
 
 ## Protect the repos
 
-- Import `infra` into Terraform (import block, plan must show 0 changes), `prevent_destroy`, a ruleset on `main` with the GitHub App as bypass actor. Before Phase 4.
+- ✅ `infra` imported into Terraform with `prevent_destroy` (see [terraform.md](terraform.md)).
+- ⏳ Ruleset on `main` (branch `phase-4-ruleset`): PR + 3 CI checks + linear history, no force-push/deletion. **No bypass actor** (Terraform never pushes code).
+- Turn on **Dependabot alerts** (`vulnerability_alerts = true`; the import showed `false`) as its own change.
+- Manage the org's "Require approval for all external contributors" setting in Terraform if the provider supports it (set by hand today).
 - The `gitops` repo gets its ruleset from day one.
 
 ## Terraform state to MinIO
@@ -68,9 +71,24 @@ Screenshot the working and the failing call side by side for the Phase 3 post.
 
 ## CI
 
-- Check-only first (no secrets): `terraform fmt -check`, `terraform validate`, `ansible-lint`.
+- ✅ Check-only CI (no secrets): `terraform fmt -check`, `terraform validate`, `ansible-lint` (see [ci.md](ci.md)).
 - Later: a self-hosted runner in a dedicated, ephemeral VM; only push-to-main / manual triggers (the repo is public).
 - A separate CI SSH key in a GitHub environment secret.
+- Terraform `apply` from CI only after state moves off my Mac.
+
+## Cluster access
+
+- OIDC login for k3s (Dex or Keycloak + `kubelogin`) instead of the shared admin cert; RBAC per person.
+- Optional: label workers `node-role.kubernetes.io/worker` (cosmetic; `ROLES` shows `<none>` today).
+
+## Learning exercises
+
+- A kubeadm cluster (or *Kubernetes the Hard Way*) to see each control-plane component run on its own.
+- A same-day EKS sprint with Terraform at the end, pointing the same gitops repo at it (budget alert, destroy the same day).
+
+## Capacity
+
+- Workers have **1 GB RAM**. Argo CD, Envoy Gateway and especially monitoring may not fit: check `kubectl top nodes` before each install, resize the VMs in Terraform (2 GB+) around Phase 5.
 
 ## Version updates
 
