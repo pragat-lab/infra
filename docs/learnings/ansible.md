@@ -118,6 +118,16 @@
 
 **Moving to AWS later:** add `inventory/aws_ec2.yml` that builds the **same group names** from tags. Playbook and roles don't change. Group names are the contract.
 
+**Why there's no `hosts.yml`:** `multipass.py` *is* my hosts file, built live. Both give Ansible the same groups and IPs.
+
+| Static `hosts.yml` | Dynamic (`multipass.py`, `aws_ec2` plugin) |
+|---|---|
+| hosts and IPs typed by hand | asked from the source every run |
+| goes stale when an IP changes or a VM is deleted | always current |
+| fine for fixed servers that never change | VMs and the cloud |
+
+Common production layout: **one inventory folder per environment** (`inventories/{dev,stage,prod}/` with their own `group_vars`), so prod must be named on purpose: `ansible-playbook -i inventories/prod site.yml`. On AWS each folder holds an `aws_ec2.yml` filtering by an `Environment` tag.
+
 ## Configuration
 
 - `ansible.cfg` = project settings in git, so nobody types flags and everyone (me, CI) runs the same way.
@@ -127,6 +137,7 @@
   - cfg: `inventory`, `remote_user = ubuntu`, `ssh_args = -o StrictHostKeyChecking=accept-new`
   - env: `ANSIBLE_PRIVATE_KEY_FILE` (path differs on my Mac vs CI), via `.env` + `load-env.sh`
 - **`accept-new`:** trust a VM the first time, refuse if its key changes later. Never `host_key_checking = False`.
+- **`ansible.cfg` is optional:** every setting can also come from flags or env vars. A Jenkins job can pass `-i <inventory>`, `-e hostname=dev` and load the key with `sshagent`, with no cfg in the repo. Keeping it in a versioned cfg makes every run (by hand or CI) behave the same.
 - **`ansible.cfg` does not pick roles.** It says where the hosts come from and how to log in. The playbook says what to run where.
 - **Docs:** `ansible-config list` (all settings), `ansible-config dump --only-changed` (mine, and where each came from), `ansible-doc -t connection ssh`.
 - **Reading `ansible-config dump --only-changed`:** each line is `SETTING(source) = value`. Mine:
