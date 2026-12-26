@@ -32,8 +32,8 @@ moved {
 }
 
 module "gitops" {
-  source = "./modules/protected-repo"
+  source      = "./modules/protected-repo"
   name        = "gitops"
   description = "What runs in my k3s cluster: Argo CD apps, manifests and Helm values"
-  auto_init = true
+  auto_init   = true
 }
