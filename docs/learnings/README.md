@@ -10,6 +10,7 @@ Decisions (what I chose) live in [../decisions](../decisions); these files expla
 | [ci.md](ci.md) | CI vs CD, what my CI checks, what it caught, why a fork PR can't steal secrets |
 | [vms-and-ssh.md](vms-and-ssh.md) | Multipass, cloud-init, SSH keys, host keys, ssh-agent |
 | [linux.md](linux.md) | permissions, how programs start (`execve`, shebang), why scripts need `x` |
+| [kubernetes-reading.md](kubernetes-reading.md) | official Kubernetes pages to read in order, with checkboxes and interview questions |
 | [future-work.md](future-work.md) | things decided for later, each with its reason |
 | [lab-vs-production.md](lab-vs-production.md) | every choice: lab vs cloud; bastion/SSM, kubeconfig in production, k3s vs kubeadm, API gateway |
 
