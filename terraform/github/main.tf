@@ -37,3 +37,9 @@ module "gitops" {
   description = "What runs in my k3s cluster: Argo CD apps, manifests and Helm values"
   auto_init   = true
 }
+
+module "slm_text2sql" {
+  source      = "./modules/protected-repo"
+  name        = "slm-text2sql"
+  description = "Fine-tuning a small language model for text-to-SQL"
+}
