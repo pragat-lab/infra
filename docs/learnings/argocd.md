@@ -95,6 +95,23 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.pas
 
 **Production:** an internal HTTPS URL through an Ingress/Gateway with a trusted certificate, SSO login, admin disabled, Argo CD RBAC per team. Most developers never have a kubeconfig: they deploy by merging to the gitops repo. Port-forward is for debugging and break-glass only.
 
+## Changing the admin password (done)
+
+The generated password sat in `argocd-initial-admin-secret` as **base64** (readable by anyone allowed to read Secrets in `argocd`). Argo CD's docs say: change it, then delete that Secret.
+
+1. Generate a strong password in a password manager and **save it there first**.
+2. UI → **User Info** → **Update Password** (current, then new twice).
+3. Log out, log in with the new one. **Only then:**
+4. `kubectl -n argocd delete secret argocd-initial-admin-secret`
+5. `kubectl get applications -n argocd` → still `Synced Healthy`.
+
+- **Where the new password lives:** a **bcrypt hash** in `argocd-secret` (`admin.password`, plus `admin.passwordMtime` = when it changed). A hash is one-way: it can check a password but can't be turned back into it. base64 can.
+- Check without revealing anything: list the keys of `argocd-secret` and read only `admin.passwordMtime`.
+- **Self-heal doesn't bring the deleted Secret back:** the Argo CD server made it at first start; it isn't in the chart, so it isn't in git and Argo CD doesn't manage it.
+- **Why the `argocd` app stays Synced** though `argocd-secret` is in the chart: with server-side apply, Argo CD only owns the fields the chart sets. The password keys were written by the Argo CD server (another field manager), so they aren't drift.
+- **Lost password:** write a new bcrypt hash into `argocd-secret` (`admin.password`) with kubectl and restart `argocd-server`. Recoverable, which is why the password manager comes first.
+- **Production:** SSO login, the local admin account disabled (`admin.enabled: "false"`), and a break-glass account kept in a vault.
+
 ## Application: an instruction card
 
 An `Application` (a kind added by the CRD) says: **from** this git folder **to** this cluster and namespace, **keep it matching**.
@@ -307,7 +324,7 @@ gitops/ (main only)
 | Resource requests/limits | none | from measured usage | soon |
 | Projects | `default` (anywhere) | an AppProject per team, limited repos/namespaces | next |
 | Login | admin + generated password | SSO (OIDC), admin disabled, RBAC | after the gateway |
-| Initial admin secret | still there | deleted after changing the password | soon |
+| Initial admin secret | ✅ password changed, secret deleted | same, then admin disabled with SSO | done |
 | UI access | port-forward | internal HTTPS via Gateway + trusted cert | Phase 5 |
 | Git change detection | polling (2-3 min) | webhook (seconds) | when reachable |
 | Metrics | none | Prometheus + alerts | Phase 5 |

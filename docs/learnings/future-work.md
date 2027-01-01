@@ -71,7 +71,7 @@ Screenshot the working and the failing call side by side for the Phase 3 post.
 ## Argo CD (see [argocd.md](argocd.md), ADR 0004)
 
 - ✅ Installed from a pinned chart, app of apps, Argo CD manages itself.
-- Change the admin password, save it in a password manager, then delete `argocd-initial-admin-secret`.
+- ✅ Admin password changed (saved in a password manager), `argocd-initial-admin-secret` deleted.
 - Resource requests (and memory limits) from measured usage (~5-55Mi per pod at idle).
 - AppProject `platform` instead of `default` (allowed repos, namespaces and kinds).
 - ✅ Self-heal demo: a scaled Deployment and a deleted Deployment both restored from git within seconds.
