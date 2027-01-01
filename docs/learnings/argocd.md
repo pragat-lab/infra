@@ -202,6 +202,85 @@ polled every 120s + up to 60s jitter       watched: api-server notifies instantl
 
 > **One-liner:** Argo CD polls git (or gets a webhook), watches the cluster through the api-server, compares the two and applies the difference, so git is the source of truth and manual drift gets healed.
 
+## Where does "replicas: 1" come from? (No Deployment file in my repo)
+
+My repo has no Deployment YAML for Argo CD, yet self-heal put `replicas` back to **1**. The value comes from the **chart**:
+
+```
+chart default (values.yaml inside the chart, line 2212):   server.replicas: 1
+chart template (templates/argocd-server/deployment.yaml):  replicas: {{ .Values.server.replicas }}
+my values.yaml:                                            (doesn't set it → default wins)
+```
+
+1. The repo-server downloads chart `10.20.14` and runs the same fill-in as `helm template`: chart defaults, then my values on top.
+2. The result is a full Deployment with `replicas: 1`. That rendered YAML is the **desired state**, kept in Argo CD's cache, not in my repo.
+3. The controller compares that with the live Deployment.
+
+- **Git holds the inputs** (chart name + version + my overrides); **the desired state is computed** from them. Same inputs → same YAML every time, which is why the chart version is pinned.
+- To see it: the app's **Desired manifest** in the UI, or `helm template ... -s templates/argocd-server/deployment.yaml | grep replicas`, or `helm show values argo/argo-cd --version 10.20.14 | less` for every default.
+- To really run 2: `server: { replicas: 2 }` in `values.yaml` → PR → merge. That's the only lasting way.
+
+## Self-heal demo (done)
+
+**Test 1, change something:** `kubectl scale deployment argocd-server -n argocd --replicas=2`
+
+```
+argocd-server-...-6xkfw   Pending → ContainerCreating → Running (1s) → Terminating (1s) → Completed
+argocd   OutOfSync Progressing → Synced Progressing → Synced Healthy
+```
+
+The extra pod lived about one second. The watch saw replicas 2 ≠ git's 1, self-heal applied git.
+
+**Test 2, delete something:** `kubectl delete deployment argocd-applicationset-controller -n argocd`
+
+```
+...-55c685987f-27gvl  Terminating → Completed        (the 5-day-old pod)
+...-55c685987f-bwjmp  Pending → Running (0s)         (recreated from git)
+argocd   OutOfSync Healthy → Synced Progressing → Synced Healthy
+```
+
+- The middle of the pod name (`55c685987f`) stayed the same: it's a hash of the **pod template**, rebuilt from identical YAML. Only the random suffix is new.
+
+> **Interview line:** I tested self-heal by scaling one Deployment and deleting another by hand; Argo CD saw both through its cluster watch and restored them from git within seconds.
+
+## Push vs pull CD: why CI builds and Argo CD deploys
+
+**Push** (Jenkins / GitHub Actions doing CD):
+
+```
+git push → pipeline → logs in to the cluster → helm upgrade / kubectl apply
+```
+
+The pipeline needs cluster credentials (a kubeconfig secret, or better OIDC for a short-lived token) and a network path to the api-server (Jenkins or a self-hosted runner inside the network).
+
+**Pull** (Argo CD, GitOps): nothing calls the cluster. Argo CD inside it notices the git change and applies it.
+
+| | Push (Jenkins / Actions) | Pull (Argo CD) |
+|---|---|---|
+| Cluster credentials | in CI, **outside** the cluster | a ServiceAccount **inside** |
+| Network | CI must reach the api-server | the cluster only reaches out to git |
+| `kubectl edit` in prod | stays until the next deploy (drift) | reverted in seconds |
+| What's running? | whatever the last pipeline did | what's in git |
+| Rollback | rerun an old pipeline | `git revert` |
+| Many clusters | a loop, credentials for each | each cluster pulls its own folder |
+
+**Why pull-based CD appeared:** drift from hand edits, prod keys in every pipeline, credentials and network paths for many clusters, slow recovery (rerun dozens of pipelines in order), audit scattered across pipeline logs.
+
+- **2017:** Weaveworks named **GitOps** ("Operations by Pull Request") and built **Flux**, a pull agent in the cluster.
+- **2018:** **Argo CD** open-sourced, from Applatix (acquired by Intuit), run at scale at Intuit. Now a graduated CNCF project.
+- **CI breaches showed the credentials risk:** Codecov (2021), where a modified upload script running inside customers' pipelines sent their environment variables (secrets) to attackers; CircleCI (2023), which told all customers to rotate every stored secret. Anything whose prod credentials lived in CI was exposed.
+
+**The split most teams use:**
+
+```
+CI (GitHub Actions): test → build image → push to registry → PR: bump the tag in gitops
+CD (Argo CD):        sees the merged change → deploys
+```
+
+CI never touches the cluster. That's the Phase 6 plan.
+
+> **One-liner:** Jenkins and Actions can do CD by pushing with cluster credentials; Argo CD pulls from git inside the cluster, so CI holds no prod keys and drift self-heals. CI builds, Argo CD deploys.
+
 ## The gitops repo layout: environments are folders, not branches
 
 ```
