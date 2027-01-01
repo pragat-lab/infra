@@ -235,6 +235,22 @@ module "gitops" {
 
 > **One-liner:** With the module, `gitops` was ~6 lines and 2 resources, made in the right order from the dependency graph; the ruleset even blocked my own unformatted PR.
 
+## Third repo: `slm-text2sql` (an existing local project)
+
+```hcl
+module "slm_text2sql" {
+  source      = "./modules/protected-repo"
+  name        = "slm-text2sql"
+  description = "Fine-tuning a small language model for text-to-SQL"
+}
+```
+
+- **Public, on purpose.** On GitHub's free plan, rulesets don't work on private repos (they need a paid plan). `plan` can't catch that (it doesn't ask GitHub), so a private repo would be created and the ruleset would then fail on `apply`. Options were: public with protection, private without a ruleset (an `enable_ruleset` variable + `count`), or private and unprotected. Public won.
+- **No `auto_init`**, because the code already existed locally. An empty repo means a plain first push; with a README commit from GitHub the two histories wouldn't match.
+- The first push into an empty repo **creates** `main`, which the ruleset allows. After that, PRs only.
+- Same flow: branch → `terraform init` (new module block) → `plan` (2 to add) → PR → green CI → merge → `plan -out` → `apply` → `rm` the plan.
+- Before publishing the local project: files checked with `git status --short -uall`, data gitignored, no tokens, commit email fixed (see [git-and-workstation.md](git-and-workstation.md)).
+
 ## Managing a whole GitHub org as code
 
 - Terraform **can't create** an org on Free/Team plans (no API); on **Enterprise Cloud** it can (`github_enterprise_organization`). The org + the App stay my hand-made bootstrap.

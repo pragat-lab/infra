@@ -25,7 +25,10 @@ Formal decisions live in [../decisions](../decisions).
 | Kubernetes distro | k3s (one binary) | EKS/GKE/AKS; self-managed: kubeadm, RKE2, k3s at the edge | small VMs (1 GB workers) |
 | CI → cloud | n/a yet | OIDC → temporary AWS credentials, no stored keys | later |
 | k3s upgrades | Ansible rerun with a new pinned version | same, or `system-upgrade-controller` synced by Argo CD | decide in day-2 |
-| Argo CD install | bootstrap once (Helm/Ansible/k3s manifests folder) | same, then self-managed | chicken and egg |
+| Argo CD install | `helm install` from my Mac once, then self-managed (app of apps) — see [argocd.md](argocd.md) | automated bootstrap (Terraform Helm provider, pipeline, or cloud add-on), then self-managed | chicken and egg; learn each step |
+| Argo CD UI | `kubectl port-forward`, admin + generated password | internal HTTPS URL via Ingress/Gateway, trusted cert, SSO, admin disabled | no gateway yet (Phase 5) |
+| Environments | one cluster, `clusters/lab/` in gitops | a folder per environment on `main`, one root app per cluster | same layout, ready for a second cluster |
+| kubectl target | direnv sets `KUBECONFIG` only inside `~/pragat-lab` | SSO login per cluster, contexts per environment | can't hit the wrong cluster by accident |
 
 ## SSH access in production, from basic to best
 

@@ -51,6 +51,27 @@ kubectl explain deployment.spec.strategy
 
 - [ ] [Kubernetes the Hard Way](https://github.com/kelseyhightower/kubernetes-the-hard-way): build a cluster by hand, no installer
 
+## Reading what the cluster tells me
+
+**`kubectl top nodes`** (numbers come from metrics-server, bundled with k3s):
+
+```
+NAME           CPU(cores)   CPU(%)   MEMORY(bytes)   MEMORY(%)
+k3s-server     132m         6%       734Mi           37%
+k3s-worker-1   2m           0%       185Mi           19%
+```
+
+- `m` = millicores: `1000m` = 1 CPU core. 132m on a 2-core server is ~6%.
+- `Mi` = mebibytes (about MB). `MEMORY(%)` is of what the node can give to pods (a bit less than the VM's RAM).
+- `top` shows what pods **use now**. The scheduler places pods by what they **request**: `kubectl describe node <name> | grep -A 8 "Allocated resources"`.
+
+**Two checks before applying anything:**
+
+```
+kubectl apply --dry-run=server -f file.yaml   # the api-server validates it (CRD schemas too), creates nothing
+kubectl explain deployment.spec.strategy      # field docs from my cluster, including CRDs
+```
+
 ## Interview practice
 
 - Deployment vs StatefulSet: when each? (API → Deployment, Postgres → StatefulSet)
@@ -58,3 +79,4 @@ kubectl explain deployment.spec.strategy
 - Role vs ClusterRole?
 - What is a CRD, and give an example you used?
 - Why is a Secret not secure by default?
+- `kubectl top` says a node uses 40% memory, but a new pod stays Pending. Why? (requests vs usage)
