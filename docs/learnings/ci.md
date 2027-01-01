@@ -23,7 +23,7 @@ push → CI: check + build image ──(merge only if ✅)──▶ main
   - **history:** Jenkins was there first; new repos got Actions
   - **secrets stay inside:** prod credentials only on the internal Jenkins
 - Actions can do CD too: **self-hosted runners** inside the network, or **OIDC** to get temporary cloud access.
-- **With GitOps, CD moves into the cluster:** Argo CD pulls from git, so no pipeline needs a door into production.
+- **With GitOps, CD moves into the cluster:** Argo CD pulls from git, so no pipeline needs a door into production. Push vs pull, the history and the CI breaches behind it: [argocd.md](argocd.md#push-vs-pull-cd-why-ci-builds-and-argo-cd-deploys).
 
 **My lab:** GitHub Actions for CI → Argo CD for CD. No Jenkins.
 
