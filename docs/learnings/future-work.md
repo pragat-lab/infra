@@ -66,6 +66,19 @@ Screenshot the working and the failing call side by side for the Phase 3 post.
 - Turn on **Dependabot alerts** (`vulnerability_alerts = true` in the module; the import showed `false`): one change, both repos.
 - Manage the org's "Require approval for all external contributors" setting in Terraform if the provider supports it (set by hand today).
 - ✅ `gitops` created from the module, ruleset from day one. Add its `required_checks` once it has CI.
+- ✅ `slm-text2sql` created from the module (public: rulesets on private repos need a paid plan). CI (ruff + pytest) and `required_checks` later.
+
+## Argo CD (see [argocd.md](argocd.md), ADR 0004)
+
+- ✅ Installed from a pinned chart, app of apps, Argo CD manages itself.
+- Change the admin password, save it in a password manager, then delete `argocd-initial-admin-secret`.
+- Resource requests (and memory limits) from measured usage (~5-55Mi per pod at idle).
+- AppProject `platform` instead of `default` (allowed repos, namespaces and kinds).
+- Self-heal demo: delete a managed object, watch it come back.
+- Bootstrap from an Ansible play after k3s, so a rebuild is `terraform apply` + `ansible-playbook`.
+- SSO with GitHub OIDC (dex), admin disabled, Argo CD RBAC; UI behind Envoy Gateway with a cert-manager certificate (Phase 5).
+- GitHub webhook to Argo CD instead of 2-3 minute polling (needs Argo CD reachable from GitHub).
+- CI on `gitops`: yamllint, kubeconform, `helm template`; then add `required_checks` to `module "gitops"`.
 
 ## Terraform state to MinIO
 
@@ -99,5 +112,5 @@ Screenshot the working and the failing call side by side for the Phase 3 post.
 
 ## Smaller
 
-- Split `load-env.sh` per tool, so Ansible doesn't get Terraform's secrets (or use direnv).
+- Split `load-env.sh` per tool, so Ansible doesn't get Terraform's secrets (or use direnv, which already sets `KUBECONFIG` for the lab).
 - k3s now bundles the Gateway API CRDs (`helm-install-gateway-api-crd`). If an ingress chart also installs them, pick one owner.
