@@ -194,6 +194,25 @@ argocd   Synced     Healthy     ← auto-sync applied them
 - `status.sync.revisions` shows both sources: `10.20.14` and the gitops commit.
 - **From now on no `helm upgrade` on Argo CD.** `helm list` will show revision 1 forever; that's expected.
 
+### How it actually works, step by step
+
+**Key idea:** an Application is just a Kubernetes object, like a Deployment. The application-controller is a program that watches those objects and acts on them, like the Deployment controller watches Deployments and makes pods.
+
+1. `kubectl apply -f bootstrap/root.yaml` (once) → the api-server stores the object `Application/root`.
+2. The controller (`argocd-application-controller-0`) watches Applications, sees `root`, reads its spec: gitops, `main`, `clusters/lab`.
+3. It asks the **repo-server** to `git clone` gitops and return `clusters/lab/`: plain YAML files (`argocd.yaml`, the project files).
+4. Compare: no `Application/argocd` in the cluster → automated sync **creates it through the api-server**, like `kubectl apply` would. The git file is now a cluster object.
+5. The controller sees the new `argocd` object and reads its spec: chart `argo-cd` 10.20.14 + gitops as `$values`.
+6. The repo-server downloads the chart, clones gitops for `argocd/values.yaml`, runs the equivalent of `helm template` → the full YAML of every object (44 tracked).
+7. The controller keeps a live copy of the cluster in memory (watches) and compares each rendered object field by field. The result goes into `status.resources` (Synced/OutOfSync per object).
+8. Different + automated → it applies the difference through the api-server (server-side apply). Scaling to 2 → rendered says 1 → it applies 1.
+9. Kubernetes' own controllers do the rest (Deployment → ReplicaSet → Pods). **Argo CD never touches pods.**
+10. Loop forever: re-read git every 120s + jitter (or on refresh/webhook); re-compare instantly when a watched object changes.
+
+See it: `kubectl get application argocd -n argocd -o yaml` → `spec` is my file from git, `status` is what Argo CD found (resources, revisions, last operation). Logs: `kubectl logs -n argocd deploy/argocd-repo-server` (fetch and render), `kubectl logs -n argocd argocd-application-controller-0` (compare and sync).
+
+> **One-liner:** The card in git becomes an Application object; the controller reads it, the repo-server clones git and renders it into plain YAML, the controller compares that with the live cluster and applies the difference through the api-server, forever. It's `kubectl apply` in a loop, run by a program, reading from git.
+
 **Sync status** = does the cluster match git (Synced / OutOfSync). **Health status** = is it working (Healthy / Progressing / Degraded). They are independent.
 
 ## How Argo CD watches: polling git, events from the cluster
@@ -212,6 +231,13 @@ polled every 120s + up to 60s jitter       watched: api-server notifies instantl
 - My live config: `timeout.reconciliation: 120s`, `timeout.reconciliation.jitter: 60s`. A merge deploys within ~2-3 minutes.
 - **Jitter** spreads hundreds of apps so they don't all hit GitHub at the same second.
 - **Webhook** (production): GitHub calls Argo CD on push → seconds. Needs Argo CD reachable from GitHub.
+  - GitHub side: repo Settings → Webhooks (or `github_repository_webhook` in Terraform), payload URL `https://<argocd-address>/api/webhook` (built into Argo CD), JSON, push events, a shared secret.
+  - Argo CD side: the same secret in `argocd-secret` as `webhook.github.secret` (never plain in git: Sealed Secrets).
+  - Not in my lab yet: Argo CD is on a private Multipass network, GitHub can't reach it. A tunnel would work but exposes Argo CD publicly.
+- **"Check now" without waiting:** the UI **Refresh** button, or
+  `kubectl annotate application root -n argocd argocd.argoproj.io/refresh=normal --overwrite`.
+  The controller watches Applications, sees the annotation instantly, fetches git, then removes it.
+  Seen live: a merge at 17:53 wasn't picked up yet because root last polled at 17:47; the annotation made it immediate.
 - **Watches:** `kubectl delete` of a managed object → the controller hears it immediately → self-heal recreates it.
 - Same idea as a Deployment keeping N pods, one level up: the **reconciliation loop**.
 - **It only heals what it manages.** Something created by hand and never in git is ignored. `prune` only deletes what used to be in git.
@@ -304,7 +330,9 @@ CI never touches the cluster. That's the Phase 6 plan.
 gitops/ (main only)
 ├── bootstrap/root.yaml        → the card applied by hand: "read clusters/lab/"
 ├── clusters/
-│   └── lab/                   → cards only: WHAT runs in the lab
+│   └── lab/                   → cards + project rules: WHAT runs in the lab
+│       ├── project-platform.yaml
+│       ├── project-apps.yaml
 │       └── argocd.yaml
 └── argocd/
     └── values.yaml            → HOW Argo CD is configured
@@ -315,6 +343,98 @@ gitops/ (main only)
 - Same app, different settings: shared `values.yaml` + `values-prod.yaml` (later file wins), or Kustomize overlays for plain YAML. I'll split values only when a second environment exists.
 - **Charts** (Argo CD, MetalLB): only values in git. **My own apps** (Phase 6): I write `deployment.yaml`, `service.yaml`, a ConfigMap for normal env vars, and a **SealedSecret** (encrypted) for secret ones. Never plain secrets in git.
 
+## AppProjects: rules for what an app may do (done)
+
+**The problem:** in the `default` project an Application can pull from **any repo**, deploy into **any namespace** (`kube-system`, `argocd`) and create **cluster-wide objects** (ClusterRoles, CRDs). One wrong or careless card can break or take over the whole cluster.
+
+**What an AppProject is:** a list of rules (a Kubernetes object, kind `AppProject`, in the `argocd` namespace). Every Application names one with `spec.project`. It is **not** a namespace and not a set of credentials.
+
+**How it's enforced:** before rendering or syncing, the application-controller reads the project named in `spec.project` and checks the app against it:
+
+```
+Application (spec.project: apps)
+   │  controller reads AppProject "apps"
+   ▼
+repo in sourceRepos?  destination in destinations?  (later) kinds allowed?
+   │ no → InvalidSpecError, nothing rendered, nothing synced
+   │ yes → render, compare, sync as usual
+```
+
+Kubernetes itself knows nothing about this: it's Argo CD's own check.
+
+### My two projects (`gitops/clusters/lab/`)
+
+| | `platform` | `apps` |
+|---|---|---|
+| For | cluster infrastructure: Argo CD, later MetalLB, cert-manager... | team applications: the Go app (Phase 6) |
+| `sourceRepos` | gitops + argo-helm (more chart repos as added) | gitops only |
+| `destinations` | any namespace in this cluster | only namespaces `apps-*` |
+| Cluster-wide objects | all allowed (`clusterResourceWhitelist: */*`) | none (field left out = deny all) |
+
+```yaml
+# project-apps.yaml (the interesting one)
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: apps
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  description: Team applications
+  sourceRepos:
+    - https://github.com/pragat-lab/gitops.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: "apps-*"
+```
+
+- **What's missing matters:** no `clusterResourceWhitelist` means no ClusterRoles (no giving itself admin) and no Namespaces.
+- So **apps can't create their own namespace**: the platform side creates `apps-<name>` (Phase 6). Same in production: the platform team makes the namespace, often with quotas.
+- `argocd` moved from `default` to `platform` and stayed Synced/Healthy: proof the rules allow everything it needs (both repos, because the multi-source `$values` ref must be allowed too, and its CRDs/ClusterRoles).
+- `root` still uses `default` (next hardening step below).
+
+**Sync waves:** `argocd.argoproj.io/sync-wave: "-1"` on the projects. root applies lower waves first (default is 0), so a project exists before any app that uses it.
+
+### Proof: a bad app gets refused
+
+A throwaway Application in `apps` aimed at `kube-system`, applied by hand, no sync policy:
+
+```
+$ kubectl get application bad-test -n argocd -o jsonpath='{range .status.conditions[*]}{.type}: {.message}{"\n"}{end}'
+InvalidSpecError: application destination server 'https://kubernetes.default.svc' and namespace 'kube-system' do not match any of the allowed destinations in project 'apps'
+```
+
+Then deleted with `kubectl delete application bad-test -n argocd`.
+
+### But the rules are a file: who can change them?
+
+The project **enforces** the rules; **git permissions** decide who can change them. Both layers are needed.
+
+- **Branch protection:** every change is a PR (already on).
+- **CODEOWNERS** + "require review from code owners": `/clusters/` and `/argocd/` owned by the platform team, `/apps/<team>/` by each team. A PR touching `project-apps.yaml` can't merge without platform approval.
+- **The sneaky hole:** if a team can write its own card, it can write `project: platform` and escape. So **platform owns the cards and the projects**; teams own only their manifests/values/image tags. New app = a PR platform approves, or an ApplicationSet that stamps cards with `project: apps` fixed.
+- **Bigger companies: separate repos.** `platform-gitops` (projects, cards; platform only) and `payments-deploy` (team manifests). The `apps` project's `sourceRepos` lists only the team repo, so the team physically can't touch the rules.
+
+| If someone... | What happens |
+|---|---|
+| `kubectl edit`s the project | self-heal puts it back from git (and developers shouldn't have write access to the `argocd` namespace at all) |
+| changes it in a PR | blocked until CODEOWNERS approve; recorded in git history |
+| deletes the file (approved PR) | root prunes the project; apps using it get `InvalidSpecError` and **stop syncing**; running pods keep running. Fails safe. |
+
+**Templates:** nobody memorises this YAML. Start from the official full example
+https://argo-cd.readthedocs.io/en/stable/operator-manual/project-specification/ (why each field exists: https://argo-cd.readthedocs.io/en/stable/user-guide/projects/), or `kubectl explain appproject.spec` in my cluster.
+
+| Field | Controls |
+|---|---|
+| `sourceRepos` | where the apps may pull from |
+| `destinations` | which cluster and namespaces they may deploy into |
+| `clusterResourceWhitelist` | whether they may create cluster-wide objects (left out = none) |
+| `namespaceResourceBlacklist` | namespaced kinds they're banned from (e.g. ResourceQuota) |
+| `roles` | tokens / SSO groups allowed to act on this project (CI, teams) |
+
+> **One-liner:** An AppProject limits where an app can come from, where it can go and what kinds it can create; the controller checks it before every sync. Git permissions (branch protection, CODEOWNERS, or separate repos) decide who can change the rules, and the platform team owns both the cards and the projects.
+
 ## Lab vs production
 
 | | Lab now | Production | When in the lab |
@@ -322,7 +442,7 @@ gitops/ (main only)
 | Chart pinned, values in git, PRs | ✅ | same | done |
 | Bootstrap once, then self-managed | ✅ by hand | automated (Terraform / pipeline / add-on) | Ansible play later |
 | Resource requests/limits | none | from measured usage | soon |
-| Projects | `default` (anywhere) | an AppProject per team, limited repos/namespaces | next |
+| Projects | ✅ `platform` + `apps`; `root` still in `default` | an AppProject per team, `default` emptied, CODEOWNERS or separate repos | `default` lockdown next; CODEOWNERS Phase 6 |
 | Login | admin + generated password | SSO (OIDC), admin disabled, RBAC | after the gateway |
 | Initial admin secret | ✅ password changed, secret deleted | same, then admin disabled with SSO | done |
 | UI access | port-forward | internal HTTPS via Gateway + trusted cert | Phase 5 |
@@ -344,6 +464,10 @@ helm list -n argocd                                 # the release record
 kubectl get applications -n argocd -w               # watch sync/health live
 kubectl apply --dry-run=server -f file.yaml         # would the cluster accept this?
 kubectl explain application.spec.syncPolicy         # field docs from my cluster's CRD
+kubectl explain appproject.spec                     # project fields
+kubectl get appprojects -n argocd                   # default, platform, apps
+kubectl get applications -n argocd -o custom-columns=NAME:.metadata.name,PROJECT:.spec.project,SYNC:.status.sync.status,HEALTH:.status.health.status
+kubectl annotate application root -n argocd argocd.argoproj.io/refresh=normal --overwrite   # fetch git now
 kubectl top pods -n argocd                          # real usage, before setting limits
 ```
 

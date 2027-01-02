@@ -10,8 +10,8 @@ Decisions (what I chose) live in [../decisions](../decisions); these files expla
 | [ci.md](ci.md) | CI vs CD, what my CI checks, what it caught, why a fork PR can't steal secrets |
 | [vms-and-ssh.md](vms-and-ssh.md) | Multipass, cloud-init, SSH keys, host keys, ssh-agent |
 | [linux.md](linux.md) | permissions, how programs start (`execve`, shebang), why scripts need `x` |
-| [argocd.md](argocd.md) | Helm, the Argo CD bootstrap, app of apps, how it watches git and the cluster, gitops repo layout |
-| [git-and-workstation.md](git-and-workstation.md) | commit identity with `includeIf`, remotes, rebase-merge divergence, direnv + `KUBECONFIG`, editor and Python |
+| [argocd.md](argocd.md) | Helm, the Argo CD bootstrap, app of apps, how it works step by step, how it watches git and the cluster, gitops repo layout, AppProjects |
+| [git-and-workstation.md](git-and-workstation.md) | commit identity with `includeIf`, remotes, rebase-merge divergence, switching branches before a merge, direnv + `KUBECONFIG`, editor and Python |
 | [kubernetes-reading.md](kubernetes-reading.md) | official Kubernetes pages to read in order, with checkboxes and interview questions |
 | [future-work.md](future-work.md) | things decided for later, each with its reason |
 | [lab-vs-production.md](lab-vs-production.md) | every choice: lab vs cloud; bastion/SSM, kubeconfig in production, k3s vs kubeadm, API gateway |

@@ -78,6 +78,18 @@ git config --global pull.ff only
 
 **Habit:** branch first, then edit and commit. `git branch --show-current` (or the prompt) before committing. `git switch -c` creates the branch in whichever repo the terminal is in.
 
+## "My files disappeared" after switching to `main`
+
+What happened: I pushed a branch and opened a PR, then ran `git switch main && git pull` **before merging**. The new files vanished from VS Code.
+
+- A branch is like a separate copy of the folder. `git switch main` swaps the files on disk to main's copy, which didn't have them yet.
+- Nothing was lost: the commit was on the branch, locally and on GitHub (`git log --oneline origin/<branch>`).
+- Argo CD only reads `main`, so the cluster hadn't seen them either.
+
+Fix: merge the PR, then `git pull` on `main`.
+
+**Order:** branch → edit → commit → push → PR → **merge** → `git switch main` → `git pull`.
+
 ## The right cluster for kubectl: `KUBECONFIG` + direnv
 
 - kubectl reads `~/.kube/config` unless the `KUBECONFIG` environment variable points elsewhere. My lab file is `~/.kube/pragat-lab.yaml` (one file per cluster, so nothing gets overwritten).

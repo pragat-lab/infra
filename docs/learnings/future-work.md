@@ -73,11 +73,13 @@ Screenshot the working and the failing call side by side for the Phase 3 post.
 - ✅ Installed from a pinned chart, app of apps, Argo CD manages itself.
 - ✅ Admin password changed (saved in a password manager), `argocd-initial-admin-secret` deleted.
 - Resource requests (and memory limits) from measured usage (~5-55Mi per pod at idle).
-- AppProject `platform` instead of `default` (allowed repos, namespaces and kinds).
+- ✅ AppProjects `platform` and `apps` (ADR 0005); `argocd` moved to `platform`; a bad app in `apps` was refused.
+- Lock down `default`: empty its `sourceRepos`/`destinations` and move `root` into `platform`, so no card can land in a wide-open project.
+- Phase 6: the platform side creates `apps-<name>` namespaces (apps can't create namespaces); add `.github/CODEOWNERS` (`/clusters/`, `/argocd/` → platform; `/apps/<team>/` → team) and "require review from code owners" in the `gitops` ruleset.
 - ✅ Self-heal demo: a scaled Deployment and a deleted Deployment both restored from git within seconds.
 - Bootstrap from an Ansible play after k3s, so a rebuild is `terraform apply` + `ansible-playbook`.
 - SSO with GitHub OIDC (dex), admin disabled, Argo CD RBAC; UI behind Envoy Gateway with a cert-manager certificate (Phase 5).
-- GitHub webhook to Argo CD instead of 2-3 minute polling (needs Argo CD reachable from GitHub).
+- GitHub webhook to Argo CD instead of 2-3 minute polling: `github_repository_webhook` in Terraform to `/api/webhook`, secret in `argocd-secret` (`webhook.github.secret`) via Sealed Secrets. Needs Argo CD reachable from GitHub (tunnel or a public address); until then polling + the refresh annotation.
 - CI on `gitops`: yamllint, kubeconform, `helm template`; then add `required_checks` to `module "gitops"`.
 
 ## Terraform state to MinIO
