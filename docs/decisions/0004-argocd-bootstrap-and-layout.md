@@ -57,12 +57,12 @@ One root app per cluster, each reading only its own folder.
 - One manual `helm install` and one `kubectl apply` per new cluster, until automated.
 - A broken `values.yaml` can break Argo CD itself; recovery is a manual `helm upgrade`
   from a good commit, then Argo CD takes over again.
-- The `default` project allows anything; it needs an AppProject to be least-privilege.
+- The `default` project allows anything; AppProjects added in 0005.
 
 ## Later
 
 - Bootstrap with an Ansible play after k3s, so a rebuild is `terraform apply` + `ansible-playbook`.
-- AppProject `platform`; resource requests from measured usage; change the admin password
+- AppProjects (done: see 0005); resource requests from measured usage; change the admin password
   and delete `argocd-initial-admin-secret`.
 - SSO (GitHub OIDC via dex), admin disabled, Argo CD RBAC; UI behind Envoy Gateway with a real certificate.
 - GitHub webhook instead of polling; Renovate for the chart version; CI on `gitops`.

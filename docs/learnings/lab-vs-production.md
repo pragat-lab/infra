@@ -28,6 +28,8 @@ Formal decisions live in [../decisions](../decisions).
 | Argo CD install | `helm install` from my Mac once, then self-managed (app of apps) — see [argocd.md](argocd.md) | automated bootstrap (Terraform Helm provider, pipeline, or cloud add-on), then self-managed | chicken and egg; learn each step |
 | Argo CD UI | `kubectl port-forward`, admin + generated password | internal HTTPS URL via Ingress/Gateway, trusted cert, SSO, admin disabled | no gateway yet (Phase 5) |
 | Environments | one cluster, `clusters/lab/` in gitops | a folder per environment on `main`, one root app per cluster | same layout, ready for a second cluster |
+| Argo CD projects | `platform` + `apps` AppProjects in one gitops repo; `root` still in `default` | a project per team, `default` emptied, CODEOWNERS or a separate repo per team | one person; CODEOWNERS when the Go app arrives |
+| Git change detection | polling every 2-3 min + refresh annotation | GitHub webhook → seconds | Argo CD isn't reachable from GitHub |
 | kubectl target | direnv sets `KUBECONFIG` only inside `~/pragat-lab` | SSO login per cluster, contexts per environment | can't hit the wrong cluster by accident |
 
 ## SSH access in production, from basic to best
